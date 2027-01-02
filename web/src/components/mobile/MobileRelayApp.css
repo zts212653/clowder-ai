@@ -643,13 +643,6 @@
   flex-shrink: 0;
 }
 
-.m-form-card {
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .m-form-field {
   display: flex;
   flex-direction: column;
@@ -663,45 +656,15 @@
 }
 
 .m-form-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   height: 36px;
   padding: 0 12px;
 }
 
-.m-proj-pick-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 220px;
-  overflow-x: hidden;
-  overflow-y: auto;
-}
-
-.m-proj-pick-item {
-  min-height: 38px;
-  padding: 8px 12px;
-  border-radius: var(--r-md);
-  background: var(--subtle);
-  color: var(--ink-strong);
-  font-size: var(--text-md);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  text-align: left;
-}
-
-.m-proj-pick-item.is-selected {
-  background: var(--selected);
-  box-shadow: inset 0 0 0 1px var(--blue);
-}
-
-.m-proj-name {
+.m-rename-row .m-form-input {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  width: auto;
 }
 
 .m-file-head-title {

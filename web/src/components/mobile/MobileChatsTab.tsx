@@ -64,6 +64,7 @@ export interface MobileChatsTabProps {
   openingFriendDeviceId?: string | null;
   onTopicsChange?: React.Dispatch<React.SetStateAction<Topic[]>>;
   onOpenNewTopic: (defaultProjectId?: string) => void;
+  creatingTopic?: boolean;
   onOpenDevices: () => void;
   onRetryConnection: () => void;
   showToast?: (msg: string) => void;
@@ -249,6 +250,7 @@ function MobileChatsPane({
   L,
   onToggleRail,
   onOpenNewTopic,
+  creatingTopic = false,
   onSelectTopic,
   onOpenActions,
 }: {
@@ -271,6 +273,7 @@ function MobileChatsPane({
   L: (zh: string, en: string) => string;
   onToggleRail: () => void;
   onOpenNewTopic: (defaultProjectId?: string) => void;
+  creatingTopic?: boolean;
   onSelectTopic: (tid: string) => void;
   onOpenActions?: (t: Topic) => void;
 }) {
@@ -301,6 +304,8 @@ function MobileChatsPane({
         <button
           type="button"
           className="m-rail-new-btn"
+          disabled={creatingTopic}
+          aria-busy={creatingTopic || undefined}
           onClick={() => onOpenNewTopic(newTopicDefaultProjectId)}
           aria-label={selectedProject ? L(`在 ${selectedProject.name} 新建话题`, `New topic in ${selectedProject.name}`) : L("新建话题", "New topic")}
         >
@@ -418,7 +423,7 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
   const {
     view, onChangeView, topicPendingCounts, activeHost, activeTopic, topics, projects,
     agentById, friendsByDeviceId, hostConnecting, hostDataLoading, hostConfirmedOffline,
-    hostLoadError, L, onSelectTopic, onTopicsChange, onOpenNewTopic, onOpenDevices,
+    hostLoadError, L, onSelectTopic, onTopicsChange, onOpenNewTopic, creatingTopic, onOpenDevices,
     onRetryConnection, showToast, pendingShare, onClearPendingShare,
   } = props;
   const { resolvedLocale } = useI18n();
@@ -573,7 +578,7 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
                 agentById={agentById} friendsByDeviceId={friendsByDeviceId}
                 resolvedLocale={resolvedLocale} L={L}
                 onToggleRail={() => setRailCollapsed(!railCollapsed)}
-                onOpenNewTopic={onOpenNewTopic} onSelectTopic={(tid) => onSelectTopic(tid)}
+                onOpenNewTopic={onOpenNewTopic} creatingTopic={creatingTopic} onSelectTopic={(tid) => onSelectTopic(tid)}
                 onOpenActions={actions.open}
               />
             </div>

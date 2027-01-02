@@ -1,5 +1,5 @@
-import { Archive, ArrowUpRight, BellOff, Check, Compass, Folder, Infinity as InfinityIcon, Pin, Plus, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Archive, ArrowUpRight, BellOff, Compass, Folder, Infinity as InfinityIcon, Pin, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, isFriendThreadTopic, isGroupTopic, type Agent, type DetectedHarness, type Project, type Topic, type TopicRelation } from "../../lib/api";
 import type { FriendThreadPeer } from "../../lib/friendPrivacy";
 import { collectDerivedPrivateTopics } from "../../lib/socialThreadPane";
@@ -7,149 +7,159 @@ import { resolveEffectiveNewTopicProjectId } from "../../lib/newTopicPrefs";
 import type { RelayHostState } from "../../lib/relayClient";
 import { compareTopics, mergeTopicSnapshot, selectionAfterDelete } from "../../lib/topicFilter";
 import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { computeTopicRelations } from "../../lib/topicTree";
 import { topicStatusClass } from "./mobileTypes";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 
-export interface MobileNewTopicSheetProps {
-  open: boolean;
-  defaultProjectId?: string;
-  activeHost: RelayHostState | undefined;
-  activeTopic: Topic | undefined;
-  projects: Project[];
-  L: (zh: string, en: string) => string;
-  onClose: () => void;
-  setTopics: React.Dispatch<React.SetStateAction<Topic[]>>;
-  onTopicCreated: (topicId: string) => void;
-  showToast: (msg: string) => void;
+export function shouldOpenNewTopicPicker(defaultProjectId: string | undefined, projectCount: number): boolean {
+  return defaultProjectId === undefined && projectCount > 0;
 }
 
-function MobileNewTopicProjectPicker({
+export function useMobileNewTopic({
+  activeHost,
   projects,
-  selectedProjectId,
   L,
-  onSelectProject,
+  setTopics,
+  onOpenPickerSheet,
+  onCloseSheet,
+  onSelectTopic,
+  onMarkTopicCreatedOpen,
+  onOpenTopicPath,
+  showToast,
 }: {
+  activeHost: RelayHostState | undefined;
   projects: Project[];
-  selectedProjectId: string;
   L: (zh: string, en: string) => string;
-  onSelectProject: (id: string) => void;
+  setTopics: React.Dispatch<React.SetStateAction<Topic[]>>;
+  onOpenPickerSheet: () => void;
+  onCloseSheet: () => void;
+  onSelectTopic: (topicId: string) => void;
+  onMarkTopicCreatedOpen: (topicId: string) => void;
+  onOpenTopicPath: (topicId: string) => void;
+  showToast: (msg: string) => void;
 }) {
-  return (
-    <div className="m-form-field">
-      <span className="m-form-label">{L("关联工作目录", "Project directory")}</span>
-      <div className="m-proj-pick-list">
-        <button
-          type="button"
-          className={`m-proj-pick-item${selectedProjectId === "" ? " is-selected" : ""}`}
-          onClick={() => onSelectProject("")}
-        >
-          <span className="m-proj-name">{L("纯讨论（不挂目录）", "General (no directory)")}</span>
-          {selectedProjectId === "" && <Check size={14} className="m-check-ico" />}
-        </button>
-        {projects.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            className={`m-proj-pick-item${selectedProjectId === p.id ? " is-selected" : ""}`}
-            onClick={() => onSelectProject(p.id)}
-          >
-            <Folder size={13.5} className="m-proj-ico" />
-            <span className="m-proj-name">{p.name}</span>
-            {selectedProjectId === p.id && <Check size={14} className="m-check-ico" />}
-          </button>
-        ))}
-      </div>
-    </div>
+  const [creatingProjectId, setCreatingProjectId] = useState<string | null>(null);
+  const creatingRef = useRef(false);
+  const activeHostIdRef = useRef(activeHost?.deviceId ?? "");
+  activeHostIdRef.current = activeHost?.deviceId ?? "";
+
+  const createTopicInProject = useCallback(
+    async (projectId: string) => {
+      if (!activeHost || creatingRef.current) return;
+      const requestHostId = activeHost.deviceId;
+      creatingRef.current = true;
+      setCreatingProjectId(projectId);
+      try {
+        const effectiveProjectId = resolveEffectiveNewTopicProjectId(projectId, projects);
+        const created = await api.createTopic({
+          projectIds: effectiveProjectId ? [effectiveProjectId] : undefined,
+        });
+        if (activeHostIdRef.current !== requestHostId) return;
+        setTopics((prev) => [created, ...prev].sort(compareTopics));
+        onCloseSheet();
+        onSelectTopic(created.id);
+        onMarkTopicCreatedOpen(created.id);
+        onOpenTopicPath(created.id);
+        showToast(L("已创建新话题", "Topic created"));
+      } catch (e) {
+        if (activeHostIdRef.current === requestHostId) {
+          showToast(e instanceof Error ? e.message : L("创建话题失败", "Failed to create topic"));
+        }
+      } finally {
+        creatingRef.current = false;
+        setCreatingProjectId(null);
+      }
+    },
+    [activeHost, projects, setTopics, onCloseSheet, onSelectTopic, onMarkTopicCreatedOpen, onOpenTopicPath, showToast, L],
   );
+
+  const openNewTopic = useCallback(
+    (defaultProjectId?: string) => {
+      if (shouldOpenNewTopicPicker(defaultProjectId, projects.length)) {
+        onOpenPickerSheet();
+        return;
+      }
+      void createTopicInProject(defaultProjectId ?? "");
+    },
+    [projects.length, onOpenPickerSheet, createTopicInProject],
+  );
+
+  return {
+    creatingProjectId,
+    creatingTopic: creatingProjectId !== null,
+    createTopicInProject,
+    openNewTopic,
+  };
+}
+
+export interface MobileNewTopicSheetProps {
+  open: boolean;
+  projects: Project[];
+  creatingProjectId?: string | null;
+  L: (zh: string, en: string) => string;
+  onClose: () => void;
+  onPickProject: (projectId: string) => void;
 }
 
 export function MobileNewTopicSheet({
-  open, defaultProjectId, activeHost, activeTopic, projects, L, onClose, setTopics, onTopicCreated, showToast,
+  open,
+  projects,
+  creatingProjectId = null,
+  L,
+  onClose,
+  onPickProject,
 }: MobileNewTopicSheetProps) {
-  const initialProjectId = defaultProjectId ?? activeTopic?.projects[0]?.id ?? "";
-  const [newTopicTitle, setNewTopicTitle] = useState("");
-  const [newTopicProjectId, setNewTopicProjectId] = useState(initialProjectId);
-  const [creatingTopic, setCreatingTopic] = useState(false);
-  const wasOpenRef = useRef(false);
-
-  useEffect(() => {
-    if (open && !wasOpenRef.current) {
-      setNewTopicTitle("");
-      setNewTopicProjectId(initialProjectId);
-    }
-    wasOpenRef.current = open;
-  }, [open, initialProjectId]);
-
-  const selectedProject = projects.find((p) => p.id === newTopicProjectId);
-
-  const handleCreateTopicSubmit = async () => {
-    if (!activeHost || creatingTopic) return;
-    setCreatingTopic(true);
-    try {
-      const effectiveProjectId = resolveEffectiveNewTopicProjectId(newTopicProjectId, projects);
-      const created = await api.createTopic({
-        title: newTopicTitle.trim() || undefined,
-        projectIds: effectiveProjectId ? [effectiveProjectId] : undefined,
-      });
-      setTopics((prev) => [created, ...prev].sort(compareTopics));
-      onTopicCreated(created.id);
-      showToast(L("已创建新话题", "Topic created"));
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : L("创建话题失败", "Failed to create topic"));
-    } finally {
-      setCreatingTopic(false);
-    }
-  };
-
+  const creating = creatingProjectId !== null;
   return (
     <MobileBottomSheet
       open={open}
       onClose={onClose}
       expandable={false}
-      ariaLabel={L("新建话题", "New Topic")}
+      ariaLabel={L("选择目录新建话题", "New Topic")}
       header={
         <>
-          <h3>{selectedProject ? L(`在 ${selectedProject.name} 新建话题`, `New Topic in ${selectedProject.name}`) : L("新建话题", "New Topic")}</h3>
+          <h3>{L("选择目录新建话题", "New Topic")}</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
             <X size={16} />
           </button>
         </>
       }
     >
-      <div className="m-bs-group m-form-card">
-        <label className="m-form-field">
-          <span className="m-form-label">{L("话题标题（可选）", "Topic title (optional)")}</span>
-          <input
-            type="text"
-            className="m-form-input"
-            placeholder={L(
-              "留空将在首条消息后自动命名…",
-              "Leave blank to auto-name after the first message…",
-            )}
-            value={newTopicTitle}
-            onChange={(e) => setNewTopicTitle(e.target.value)}
-          />
-        </label>
-
-        <MobileNewTopicProjectPicker
-          projects={projects}
-          selectedProjectId={newTopicProjectId}
-          L={L}
-          onSelectProject={setNewTopicProjectId}
-        />
-
+      <div className="m-bs-group">
         <button
           type="button"
-          className="btn primary m-scan-btn"
-          disabled={creatingTopic}
-          onClick={() => void handleCreateTopicSubmit()}
+          className="m-bs-row"
+          disabled={creating}
+          aria-busy={creatingProjectId === "" || undefined}
+          onClick={() => onPickProject("")}
         >
-          <Plus size={14} />
-          <span>{creatingTopic ? L("创建中…", "Creating…") : L("创建并进入话题", "Create & Open")}</span>
+          <span className="m-bs-row-ico"><ChatBubbleIcon size={14} strokeWidth={1.9} /></span>
+          <span className="m-bs-row-main">
+            <span className="m-bs-row-title">{L("纯讨论（不挂目录）", "General (no directory)")}</span>
+          </span>
+          {creatingProjectId === "" && <span className="m-bs-row-sub">{L("创建中…", "Creating…")}</span>}
         </button>
+        {projects.map((p) => (
+          <div key={p.id}>
+            <div className="m-bs-div" />
+            <button
+              type="button"
+              className="m-bs-row"
+              disabled={creating}
+              aria-busy={creatingProjectId === p.id || undefined}
+              onClick={() => onPickProject(p.id)}
+            >
+              <span className="m-bs-row-ico"><Folder size={14} /></span>
+              <span className="m-bs-row-main">
+                <span className="m-bs-row-title">{p.name}</span>
+              </span>
+              {creatingProjectId === p.id && <span className="m-bs-row-sub">{L("创建中…", "Creating…")}</span>}
+            </button>
+          </div>
+        ))}
       </div>
     </MobileBottomSheet>
   );

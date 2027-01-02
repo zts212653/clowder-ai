@@ -30,6 +30,7 @@ import { MobileChatsTab, type MobileChatsView } from "./MobileChatsTab";
 import { useMobileFilePreview } from "./MobileFilePreviewSheet";
 import { MobileHeader } from "./MobileHeader";
 import { MobileInboxTab } from "./MobileInboxSheet";
+import { useMobileNewTopic } from "./MobileTopicSettingsSheet";
 import {
   MobileRelayOverlays,
   MobileTabBar,
@@ -259,6 +260,7 @@ interface MobileRelayMainBodyProps {
   onOpenEvolution: (apr: Approval, opts?: EvolutionDetailOpenOptions) => void;
   onOpenSheet: (s: MobileSheet) => void;
   onOpenNewTopic: (defaultProjectId?: string) => void;
+  creatingTopic?: boolean;
   onChangeWorkbenchSection: (s: MobileWorkbenchSection) => void;
   onRetryConnection: () => void;
   onJumpAttention: () => void;
@@ -367,7 +369,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
         onSelectTopic={(tid, mid, targetSeq) => p.onOpenTopic(tid, undefined, mid, targetSeq)}
         onOpenFriendChat={p.onOpenFriendChat}
         openingFriendDeviceId={p.openingFriendDeviceId}
-        onTopicsChange={host.setTopics} onOpenNewTopic={p.onOpenNewTopic}
+        onTopicsChange={host.setTopics} onOpenNewTopic={p.onOpenNewTopic} creatingTopic={p.creatingTopic}
         onOpenDevices={() => p.onOpenSheet("devices")} onRetryConnection={p.onRetryConnection} showToast={p.showToast}
         pendingShare={p.pendingShare}
         onClearPendingShare={p.onClearPendingShare}
@@ -441,8 +443,6 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const [sheet, setSheet] = useState<MobileSheet>(() =>
     shouldOpenDevicesSheetOnBoot(relayClient.getSnapshot().hosts.length, initialPairError) ? "devices" : "none",
   );
-  const [newTopicProjectId, setNewTopicProjectId] = useState<string | undefined>(undefined);
-  const openNewTopicSheet = useCallback((pid?: string) => { setNewTopicProjectId(pid); setSheet("newTopic"); }, []);
   const [composerFocused, setComposerFocused] = useState(false);
   const [externalFillRequest, setExternalFillRequest] = useState<{
     id: number;
@@ -458,6 +458,12 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
 
   const { host, session, scroll, requestFocusMessage, timelineItems } = useMobileRelayState(showToast, closeSheet);
   const L = host.i18nCtxValue.L;
+  const newTopic = useMobileNewTopic({
+    activeHost: host.activeHost, projects: host.projects, L, setTopics: host.setTopics,
+    onOpenPickerSheet: useCallback(() => setSheet("newTopic"), []), onCloseSheet: closeSheet,
+    onSelectTopic: session.selectTopic, onMarkTopicCreatedOpen: session.markTopicCreatedOpen,
+    onOpenTopicPath: useCallback((tid: string) => setTopicPath([tid]), []), showToast,
+  });
   const evo = useMobileEvolutionDetail(host.activeHostId, host.activeHost, showToast, L);
 
   useEffect(() => {
@@ -577,7 +583,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 onExitTopic={exitTopic} onOpenTopic={openTopicFullScreen}
                 onOpenFriendChat={openFriendChat} openingFriendDeviceId={openingFriendDeviceId}
                 onOpenEvolution={evo.open}
-                onOpenSheet={setSheet} onOpenNewTopic={openNewTopicSheet} onChangeWorkbenchSection={setWorkbenchSection}
+                onOpenSheet={setSheet} onOpenNewTopic={newTopic.openNewTopic} creatingTopic={newTopic.creatingTopic} onChangeWorkbenchSection={setWorkbenchSection}
                 onRetryConnection={handleRetryConnection} onJumpAttention={handleJumpAttention}
                 onFocusMessage={requestFocusMessage} onOpenFilePreview={handleOpenFilePreview}
                 onFillComposer={handleFillComposer} onOpenLightbox={setLightboxImg}
@@ -597,7 +603,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 />
               )}
               <MobileRelayOverlays
-                sheet={sheet} newTopicDefaultProjectId={newTopicProjectId} initialPairError={initialPairError} host={host} session={session}
+                sheet={sheet} creatingProjectId={newTopic.creatingProjectId} initialPairError={initialPairError} host={host} session={session}
                 leadAgent={derived.leadAgent} filePreview={filePreview} lightboxImg={lightboxImg}
                 resolvedLightbox={derived.resolvedLightbox} evo={evo} L={L} closeSheet={closeSheet}
                 setLightboxImg={setLightboxImg} handleOpenFilePreview={handleOpenFilePreview}
@@ -612,10 +618,8 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                   else if (role === "sibling") setTopicPath([...topicPath.slice(0, -1), tid]);
                   else setTopicPath(tid === parentId ? topicPath.slice(0, -1) : [tid]);
                 }}
-                onTopicCreated={(tid) => {
-                  session.selectTopic(tid);
-                  session.markTopicCreatedOpen(tid);
-                  setTopicPath([tid]);
+                onCreateTopicInProject={(projectId) => {
+                  void newTopic.createTopicInProject(projectId);
                 }}
                 onArchivedFallback={(nextTopicId) => {
                   if (nextTopicId) openTopicFullScreen(nextTopicId);

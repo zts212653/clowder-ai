@@ -241,7 +241,7 @@ export function MobileTabBar({
 
 export interface MobileRelayOverlaysProps {
   sheet: MobileSheet;
-  newTopicDefaultProjectId?: string;
+  creatingProjectId?: string | null;
   initialPairError?: string;
   host: ReturnType<typeof useMobileHostSync>;
   session: ReturnType<typeof useMobileTopicSession>;
@@ -255,7 +255,7 @@ export interface MobileRelayOverlaysProps {
   setLightboxImg: (req: LightboxOpenRequest | null) => void;
   handleOpenFilePreview: (ref: string) => void;
   showToast: (msg: string) => void;
-  onTopicCreated: (tid: string) => void;
+  onCreateTopicInProject: (projectId: string) => void;
   onArchivedFallback: (nextTopicId: string) => void;
   onSelectRelated: MobileTopicSettingsSheetProps["onSelectTopic"];
   onSelectTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
@@ -267,18 +267,19 @@ export interface MobileRelayOverlaysProps {
 
 export function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
   const {
-    sheet, newTopicDefaultProjectId, initialPairError, host, session, leadAgent, filePreview, lightboxImg,
+    sheet, creatingProjectId, initialPairError, host, session, leadAgent, filePreview, lightboxImg,
     resolvedLightbox, evo, L, closeSheet, setLightboxImg,
-    handleOpenFilePreview, showToast, onTopicCreated, onArchivedFallback, onSelectTopic,
+    handleOpenFilePreview, showToast, onCreateTopicInProject, onArchivedFallback, onSelectTopic,
   } = props;
   return (
     <>
       <MobileNewTopicSheet
-        open={sheet === "newTopic"} defaultProjectId={newTopicDefaultProjectId}
-        activeHost={host.activeHost} activeTopic={session.activeTopic}
-        projects={host.projects} L={L} onClose={closeSheet} setTopics={host.setTopics}
-        onTopicCreated={onTopicCreated}
-        showToast={showToast}
+        open={sheet === "newTopic"}
+        projects={host.projects}
+        creatingProjectId={creatingProjectId}
+        L={L}
+        onClose={closeSheet}
+        onPickProject={onCreateTopicInProject}
       />
       <MobileTopicSettingsSheet
         open={sheet === "topicSettings"} activeTopic={session.activeTopic} topics={host.topics}

@@ -834,9 +834,13 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     assert.doesNotMatch(chatsFiltered, /猫咖核心群/);
     assert.doesNotMatch(chatsFiltered, /Felix/);
 
-    // Scheme B persistent left project rail isolates per-project threads, hides redundant project pills, and passes locked project to New Topic.
+    // Scheme B persistent left project rail isolates per-project threads, hides redundant project pills, and skips the picker sheet when a rail already determines the target directory.
     const { buildProjectRailMeta } = await vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx");
-    const { MobileNewTopicSheet } = await vite.ssrLoadModule("/src/components/mobile/MobileTopicSettingsSheet.tsx");
+    const { MobileNewTopicSheet, shouldOpenNewTopicPicker } = await vite.ssrLoadModule("/src/components/mobile/MobileTopicSettingsSheet.tsx");
+    assert.equal(shouldOpenNewTopicPicker("p-1", 3), false);
+    assert.equal(shouldOpenNewTopicPicker("", 3), false);
+    assert.equal(shouldOpenNewTopicPicker(undefined, 0), false);
+    assert.equal(shouldOpenNewTopicPicker(undefined, 3), true);
     const projects = [
       { id: "p-1", name: "clowder-ai", path: "/repo/clowder-ai", createdAt: "" },
       { id: "p-2", name: "clowder-ai-air", path: "/repo/clowder-ai-air", createdAt: "" },
@@ -876,19 +880,19 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     assert.doesNotMatch(chatsRail, /表格底栏/);
     assert.doesNotMatch(chatsRail, /m-rail-proj-pill/);
 
-    const lockedSheet = renderToStaticMarkup(React.createElement(MobileNewTopicSheet, {
+    const pickerSheet = renderToStaticMarkup(React.createElement(MobileNewTopicSheet, {
       open: true,
-      defaultProjectId: "p-3",
-      activeHost: host,
-      activeTopic: undefined,
       projects,
+      creatingProjectId: "p-3",
       L,
       onClose() {},
-      setTopics() {},
-      onTopicCreated() {},
-      showToast() {},
+      onPickProject() {},
     }));
-    assert.match(lockedSheet, /在 heinote 新建话题/);
+    assert.match(pickerSheet, /选择目录新建话题/);
+    assert.match(pickerSheet, /纯讨论（不挂目录）/);
+    assert.match(pickerSheet, /heinote.*创建中…/s);
+    assert.doesNotMatch(pickerSheet, /话题标题/);
+    assert.doesNotMatch(pickerSheet, /创建并进入话题/);
 
     // Swipe-to-collapse rail: collapsed view expands pane full-width, keeps accessible toggle + alert dot, and gesture thresholds work cleanly.
     const {
