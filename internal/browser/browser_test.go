@@ -74,8 +74,14 @@ func TestDiffSnapshots(t *testing.T) {
 	if !strings.Contains(out, `- - text "Unread: 3"`) || !strings.Contains(out, `+ - text "Unread: 2"`) {
 		t.Fatalf("unexpected diff output:\n%s", out)
 	}
+	cut := curr + "\n... (truncated)"
+	for _, before := range []string{cut, prev + "\n... (truncated)"} {
+		if summary, _ := diffSnapshots(before, cut); !strings.Contains(summary, "truncated") {
+			t.Fatalf("lost truncation: %s", summary)
+		}
+	}
 	same, isDiff2 := diffSnapshots(curr, curr)
-	if !isDiff2 || same != "(no page changes)" {
+	if !isDiff2 || !strings.Contains(same, "unconfirmed") {
 		t.Fatalf("expected no page changes, got %q (%v)", same, isDiff2)
 	}
 }

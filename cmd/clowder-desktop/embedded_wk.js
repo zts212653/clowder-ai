@@ -48,7 +48,7 @@
           for (const child of node.children) { if(size>=limit) break; walk(child,depth+1) }
         }
         walk(root,0)
-        return result(lines.join('\n').slice(0,limit))
+        return result(lines.join('\n').slice(0,limit) + (size >= limit ? '\n... (truncated)' : ''))
       }
       case 'browser_click': {
         if (el) {

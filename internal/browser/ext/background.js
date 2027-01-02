@@ -300,7 +300,7 @@ async function openOwnedTab(sessionId, url, front = false) {
   const tabId = created.id;
   const groupId = await assignTabToSessionGroup(tabId, sessionId);
   const now = Date.now();
-  ownedTabs.set(tabId, { sessionId, groupId, createdAt: now, lastUsedAt: now });
+  ownedTabs.set(tabId, { sessionId, refSession: sessionId, groupId, createdAt: now, lastUsedAt: now });
   sessionActiveTab.set(sessionId, tabId);
   if (url && url !== "about:blank") {
     await waitForTabComplete(tabId).catch(() => {});
@@ -322,6 +322,16 @@ function parseTabId(raw) {
  * with the same URL (sharing signed-in cookies) in the agent's own tab group.
  */
 async function resolveSessionTab(sessionId, requestedTabArg) {
+  const id = await selectSessionTab(sessionId, requestedTabArg);
+  const meta = ownedTabs.get(id);
+  if (meta && meta.refSession !== sessionId) {
+    tabRefs.delete(id);
+    meta.refSession = sessionId;
+  }
+  return id;
+}
+
+async function selectSessionTab(sessionId, requestedTabArg) {
   const reqId = parseTabId(requestedTabArg);
   if (reqId) {
     if (ownedTabs.has(reqId)) {
@@ -389,7 +399,10 @@ async function snapshotOfTab(tabId, opts = {}) {
   await ensureAttached(tabId);
   const tab = await chrome.tabs.get(tabId);
   const prevRefs = tabRefs.get(tabId) || new Map();
+  const mode = "interactive" in opts ? { interactive: opts.interactive, maxChars: opts.maxChars } : prevRefs.mode || {};
+  const start = Date.now();
   const snap = await captureSnapshot((m, p) => sendCDP(tabId, m, p), {
+    ...mode,
     ...opts,
     prevRefs,
   });
@@ -397,13 +410,19 @@ async function snapshotOfTab(tabId, opts = {}) {
     throw Object.assign(new Error(snap.error.message), { code: snap.error.code });
   }
   if (!opts.ref) {
+    snap.refs.mode = mode;
     tabRefs.set(tabId, snap.refs);
+  } else {
+    for (const [ref, meta] of snap.refs) prevRefs.set(ref, meta);
   }
   return {
     tabId,
     url: tab.url || "",
     title: tab.title || "",
     snapshot: snap.text,
+    mode: JSON.stringify([!!mode.interactive, mode.maxChars || 0]),
+    scoped: !!opts.ref,
+    timing: [0, 0, Date.now() - start],
     dialog: tabDialogs.get(tabId) || null,
   };
 }
@@ -466,7 +485,11 @@ async function handleWSMessage(msg) {
   }
   if (msg.type === "call") {
     try {
+      const start = Date.now();
       const result = await executeTool(toolContext, msg.sessionId || "default", msg.tool, msg.args || {});
+      result.timing ??= [0, 0, 0];
+      const navigation = msg.tool === "browser_navigate" || (msg.tool === "browser_tabs" && msg.args?.action === "new");
+      result.timing[navigation ? 0 : 1] = Date.now() - start - result.timing[2];
       sendWS({ type: "result", id: msg.id, result });
     } catch (err) {
       sendWS({

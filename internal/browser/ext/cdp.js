@@ -1,6 +1,8 @@
 // Chrome DevTools Protocol helpers for Clowder Browser extension.
 // Wraps chrome.debugger attach/detach, input dispatch, waits, screenshots, JS eval, console & dialog tracking.
 
+import settle from "./settle.js";
+
 const KEY_DEFS = {
   Enter: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
   Tab: { key: "Tab", code: "Tab", keyCode: 9 },
@@ -265,19 +267,28 @@ export async function typeIntoElement(tabId, target, text, opts = {}) {
   }
 }
 
-export async function waitForPageSettle(tabId, maxWaitMs = 900) {
-  const start = Date.now();
-  while (Date.now() - start < maxWaitMs) {
-    try {
-      const tab = await chrome.tabs.get(tabId);
-      if (tab.status === "complete") {
-        await sleep(140);
-        return;
-      }
-    } catch {
-      return;
+export async function waitForPageSettle(tabId) {
+  let timer;
+  try {
+    await Promise.race([evaluateScript(tabId, settle.toString()), new Promise(resolve => {
+      timer = setTimeout(resolve, 1200);
+    })]);
+  } catch (err) {
+    const navigating = /context.*destroyed|cannot find context|navigated/i;
+    if (!navigating.test(err.message)) throw err;
+    clearTimeout(timer);
+    const deadline = Date.now() + 3000;
+    const timeout = new Promise(resolve => { timer = setTimeout(resolve, 3000); });
+    while (Date.now() < deadline) {
+      const ready = await Promise.race([timeout, evaluateScript(tabId, 'document.readyState !== "loading"')]).catch((error) => {
+        if (!navigating.test(error.message)) throw error;
+        return false;
+      });
+      if (ready !== false) return;
+      await sleep(Math.min(100, deadline - Date.now()));
     }
-    await sleep(120);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

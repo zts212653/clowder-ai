@@ -32,7 +32,10 @@ const INTERACTIVE_DESCEND_ROLES = new Set([
   "gridcell",
 ]);
 
+const LAYERS = new Set(["dialog", "alertdialog", "menu", "listbox"]);
+const NOTICES = new Set(["alert", "status"]);
 const LANDMARK_ROLES = new Set([
+  "menu",
   "heading",
   "main",
   "navigation",
@@ -160,6 +163,7 @@ function walkAXTree(startNodeId, baseIndent, frame, byId, ctx) {
     if (ctx.isTruncated()) return;
     const node = byId.get(nodeId);
     if (!node) return;
+    byId.delete(nodeId);
     if (node.ignored) {
       walkChildren(node, depth);
       return;
@@ -187,7 +191,7 @@ function walkAXTree(startNodeId, baseIndent, frame, byId, ctx) {
       return;
     }
 
-    if (ctx.interactiveOnly) {
+    if (ctx.interactiveOnly && !LAYERS.has(role) && !NOTICES.has(role)) {
       if (isInteractive || role === "heading") {
         const ref = isInteractive && hasBackend
           ? ctx.assignRef(frame.id, node.backendDOMNodeId, role, name)
@@ -226,6 +230,13 @@ function walkAXTree(startNodeId, baseIndent, frame, byId, ctx) {
     walkChildren(node, depth);
   };
 
+  if (!ctx.targetRootBackendId) {
+    for (const roles of [LAYERS, NOTICES]) {
+      for (const n of byId.values()) {
+        if (!n.ignored && roles.has(axVal(n.role))) walk(n.nodeId, baseIndent);
+      }
+    }
+  }
   walk(startNodeId, baseIndent);
 }
 

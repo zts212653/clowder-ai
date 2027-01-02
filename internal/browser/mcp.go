@@ -26,8 +26,9 @@ const (
 const mcpServerInstructions = `Clowder Browser supports the embedded Clowder browser and Chrome/Edge extensions. Use browser_tabs actions browsers and use to select a browser.
 Guidelines:
 - Start with browser_tabs (action: "new", url: ...) or browser_navigate. Tabs you open live in an isolated "Clowder" tab group behind the user's tabs and are automatically closed when your session ends or goes idle.
-- Explicitly referenced embedded user tabs can be operated directly unless paused. External user tabs are copied with shared login cookies. Never close user tabs.
+- Keep front=false. Use browser_tabs list to locate an embedded user tab only when the user explicitly identified it. Never infer permission from a matching URL or operate a paused tab. External user tabs are copied with shared login cookies. Never close user tabs.
 - browser_snapshot returns a compact accessibility tree with short refs like e12. Pass ref to browser_click, browser_type, browser_select, etc. For canvas or non-accessible targets, browser_click also accepts viewport x/y coordinates (and button: "right" for context menus).
+- Screenshot coordinates apply only to the latest screenshot. Never retry an unconfirmed submission automatically.
 - Most actions automatically return incremental page changes (+ / -) since your last snapshot; call browser_snapshot whenever you want the full tree again.
 - Ask the user before submitting irreversible actions (payments, posts, deletes) or when a page requires CAPTCHA/2FA.`
 
