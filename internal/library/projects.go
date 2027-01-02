@@ -548,3 +548,46 @@ func (m *Manager) removeProject(lib *Library, dir string) (SyncResult, error) {
 	lib.Projects = slices.Delete(lib.Projects, idx, idx+1)
 	return res, nil
 }
+
+var libraryPathStat = os.Stat
+
+func validateLibraryProjectDir(dir, homeDir string) (string, error) {
+	res, err := procutil.ValidateLocalDir(dir, procutil.LocalDirOptions{
+		ExpandHome:    true,
+		HomeDir:       homeDir,
+		AllowRelative: true,
+		Stat:          libraryPathStat,
+	})
+	if err != nil {
+		trimmed := strings.TrimSpace(dir)
+		switch {
+		case errors.Is(err, procutil.ErrPathEmpty):
+			return "", errors.New("project directory is required")
+		case errors.Is(err, procutil.ErrPathUNCOrDevice):
+			return "", fmt.Errorf("UNC, device, and remote file:// paths are not supported: %s", trimmed)
+		case errors.Is(err, procutil.ErrPathIsRoot):
+			return "", fmt.Errorf("cannot register filesystem or drive root as a project: %s", trimmed)
+		case errors.Is(err, procutil.ErrPathNotDir), errors.Is(err, os.ErrNotExist):
+			return "", fmt.Errorf("directory %q does not exist", expandHome(trimmed, homeDir))
+		default:
+			return "", err
+		}
+	}
+	return res.Path, nil
+}
+
+func findOrAddProject(lib *Library, absDir string) *Project {
+	absDir = filepath.Clean(absDir)
+	for _, p := range lib.Projects {
+		if sameCanonicalProjectPath(p.Dir, absDir) {
+			return p
+		}
+	}
+	p := &Project{
+		Dir:     absDir,
+		Skills:  map[string][]string{},
+		Servers: map[string][]string{},
+	}
+	lib.Projects = append(lib.Projects, p)
+	return p
+}

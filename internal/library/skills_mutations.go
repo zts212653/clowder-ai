@@ -4,14 +4,167 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
+
+type builtinSkillSpec struct {
+	name string
+	src  fs.FS
+}
+
+func (m *Manager) SetSkillAgents(name string, agents []string, all bool) (SyncResult, error) {
+	cleaned := resourceAgents(agents, all)
+	return m.mutateAndSync(syncGlobalSkills(name), func(lib *Library) error {
+		for i := range lib.Skills {
+			if lib.Skills[i].Name == name {
+				lib.Skills[i].AllAgents = all
+				lib.Skills[i].Agents = cleaned
+				return nil
+			}
+		}
+		return fmt.Errorf("skill %q not found", name)
+	})
+}
+
+func (m *Manager) SetSkillMode(mode string) (SyncResult, error) {
+	if mode != "link" && mode != "copy" {
+		return SyncResult{}, fmt.Errorf("invalid skill mode %q (expected link or copy)", mode)
+	}
+	return m.mutateAndSync(syncOptions{skipInstr: true, skipMCP: true}, func(lib *Library) error {
+		lib.SkillMode = mode
+		return nil
+	})
+}
+
+func (m *Manager) DeleteSkill(name string, noBackup bool) (SyncResult, error) {
+	return m.mutateAndSync(syncSkillsScope(name), func(lib *Library) error {
+		idx := -1
+		for i, s := range lib.Skills {
+			if s.Name == name {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return fmt.Errorf("skill %q not found", name)
+		}
+		src := m.skillPath(name)
+		if !noBackup {
+			_ = m.backupDir(src, "skills", name)
+		}
+		removeAll := m.removeAllFn
+		if removeAll == nil {
+			removeAll = procutil.RemoveAll
+		}
+		if err := removeAll(src); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove skill %q: %w", name, err)
+		}
+		lib.Skills = slices.Delete(lib.Skills, idx, idx+1)
+		for _, p := range lib.Projects {
+			delete(p.Skills, name)
+		}
+		return nil
+	})
+}
+
+func (m *Manager) ReadSkillContent(name string) (string, error) {
+	if err := validateSkillName(name); err != nil {
+		return "", err
+	}
+	b, err := os.ReadFile(filepath.Join(m.skillPath(name), "SKILL.md"))
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// SyncBuiltinSkills seeds each bundled skill once and refreshes only owned copies.
+func (m *Manager) SyncBuiltinSkills() (res SyncResult, err error) {
+	err = m.withLockedLibrary(func(lib *Library, fresh bool) (lockErr error) {
+		specs := m.builtinSkills
+		if specs == nil {
+			src, sErr := fs.Sub(clowder.EmbeddedBuiltinSkills, ".agents/skills/rsi-evolution")
+			if sErr != nil {
+				return sErr
+			}
+			specs = []builtinSkillSpec{{"rsi-evolution", src}}
+		}
+		seeded := len(lib.SeededBuiltinSkills)
+		var changed, created []string
+		defer func() {
+			for _, dir := range created {
+				lockErr = errors.Join(lockErr, removeAllForce(dir))
+			}
+		}()
+		for _, spec := range specs {
+			name, src := spec.name, spec.src
+			dst, source := m.skillPath(name), "builtin:"+name
+			sk := findSkillByName(lib, name)
+			first := !slices.Contains(lib.SeededBuiltinSkills, name)
+			if first {
+				lib.SeededBuiltinSkills = append(lib.SeededBuiltinSkills, name)
+				if sk != nil {
+					continue
+				}
+				if _, sErr := os.Lstat(dst); sErr == nil {
+					continue
+				} else if !os.IsNotExist(sErr) {
+					return sErr
+				}
+				lib.Skills = append(lib.Skills, Skill{Name: name, Source: source, AllAgents: true, Agents: []string{}})
+				sk = &lib.Skills[len(lib.Skills)-1]
+			} else if sk == nil || sk.Source != source || sk.PluginID != "" {
+				continue // Deleted or taken over by the user or a plugin.
+			}
+			b, rErr := fs.ReadFile(src, "SKILL.md")
+			if rErr != nil {
+				return rErr
+			}
+			_, desc, _ := parseSkillMeta(b)
+			same, mErr := skillDirsMatch(src, dst)
+			if mErr != nil {
+				return mErr
+			}
+			if same && sk.Description == desc {
+				continue
+			}
+			if rErr := m.replaceSkillDirWith(dst, name, func(stage string) error { return os.CopyFS(stage, src) }); rErr != nil {
+				return rErr
+			}
+			if first {
+				created = append(created, dst)
+			}
+			sk.Description, sk.UpdatedAt = desc, time.Now().UTC().Format(time.RFC3339)
+			changed = append(changed, name)
+		}
+		if len(changed) == 0 && len(lib.SeededBuiltinSkills) == seeded {
+			return nil
+		}
+		if mErr := m.materializeFreshBuiltinsLocked(lib, fresh); mErr != nil {
+			return mErr
+		}
+		if len(lib.SeededBuiltinSkills) != seeded {
+			if sErr := m.saveLocked(lib); sErr != nil {
+				return sErr
+			}
+			created = nil // Ownership is durable before any CLI receives the skill.
+		}
+		if len(changed) == 0 {
+			return nil
+		}
+		res = m.newSyncRound().syncWithOptions(lib, m.targets(), syncOptions{skipInstr: true, skipMCP: true, skillNames: changed, refresh: true})
+		return m.saveLocked(lib)
+	})
+	return res, err
+}
 
 type preparedSkillImport struct {
 	cand         stagedSkillCandidate

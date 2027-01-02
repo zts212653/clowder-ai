@@ -2,6 +2,7 @@ package library
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"math"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 type parsedMCPServer struct {
@@ -355,4 +357,51 @@ func toNonNegInt(v any) (int, bool) {
 		return 0, false
 	}
 	return int(n), true
+}
+
+func prepareMCPServerForUpsert(srv MCPServer) (MCPServer, error) {
+	srv.Name = strings.TrimSpace(srv.Name)
+	if err := validateServerName(srv.Name); err != nil {
+		return MCPServer{}, err
+	}
+	if err := store.CheckMaxRunes("note", srv.Note, store.MaxSummaryRunes); err != nil {
+		return MCPServer{}, err
+	}
+	if err := store.CheckMaxRunes("command", srv.Command, store.MaxSummaryRunes); err != nil {
+		return MCPServer{}, err
+	}
+	if err := store.CheckMaxRunes("url", srv.URL, store.MaxSummaryRunes); err != nil {
+		return MCPServer{}, err
+	}
+	transport, err := parseTransport(srv)
+	if err != nil {
+		return MCPServer{}, err
+	}
+	srv.Transport = transport
+	if srv.Remote() {
+		srv.URL = strings.TrimSpace(srv.URL)
+		if err := validateMCPURL(srv.URL); err != nil {
+			return MCPServer{}, err
+		}
+		srv.Command = ""
+		srv.Args = nil
+		srv.Env = nil
+	} else {
+		srv.Command = strings.TrimSpace(srv.Command)
+		if srv.Command == "" {
+			return MCPServer{}, errors.New("command is required for stdio MCP server")
+		}
+		srv.URL = ""
+		srv.Headers = nil
+	}
+	if normRoute, err := NormalizeRouteMode(srv.RouteMode); err != nil {
+		return MCPServer{}, err
+	} else {
+		srv.RouteMode = normRoute
+	}
+	srv.Agents = resourceAgents(srv.Agents, srv.AllAgents)
+	if err := rejectRedactedPlaceholders(srv); err != nil {
+		return MCPServer{}, err
+	}
+	return srv, nil
 }
