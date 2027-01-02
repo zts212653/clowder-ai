@@ -71,7 +71,7 @@ func (m *Manager) GetAccountView(ctx context.Context, accountID string) (Account
 		return AccountView{}, false
 	}
 	acc := v.Accounts[idx]
-	view := toAccountView(acc, liveIDs[acc.Adapter] == acc.ID, m.quotas[acc.ID])
+	view := toAccountView(acc, liveIDs[acc.Adapter] == acc.ID, m.quotaLocked(acc.ID))
 	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 	return view, true

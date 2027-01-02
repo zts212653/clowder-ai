@@ -362,7 +362,7 @@ func (m *Manager) fetchCodexWhamRaw(ctx context.Context, accessTok, accountID st
 	if accountID != "" {
 		req.Header.Set("chatgpt-account-id", accountID)
 	}
-	resp, err := m.httpClient.Do(req)
+	resp, err := m.getHTTPClient().Do(req)
 	if err != nil {
 		return 0, nil, err
 	}

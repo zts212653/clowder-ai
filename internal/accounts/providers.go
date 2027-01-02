@@ -503,18 +503,3 @@ func (m *Manager) ActiveAPIProviderKey(preset string) (key, baseURL string) {
 	}
 	return "", ""
 }
-
-func (m *Manager) OnProviderChange(fn func(string)) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.onProviderChange = fn
-}
-
-func (m *Manager) notifyProviderChange(preset string) {
-	m.mu.Lock()
-	fn := m.onProviderChange
-	m.mu.Unlock()
-	if fn != nil {
-		fn(preset)
-	}
-}

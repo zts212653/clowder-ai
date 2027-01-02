@@ -223,7 +223,7 @@ func (geminiDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ b
 		strings.TrimSpace(os.Getenv("GOOGLE_CLOUD_PROJECT")),
 		strings.TrimSpace(os.Getenv("GOOGLE_CLOUD_PROJECT_ID")),
 	)
-	plan, wins, status, err := usage.ProbeGeminiCodeAssist(ctx, m.httpClient, m.geminiBaseURL, accessTok, project, now)
+	plan, wins, status, err := usage.ProbeGeminiCodeAssist(ctx, m.getHTTPClient(), m.geminiBaseURL, accessTok, project, now)
 	if err != nil {
 		if status == http.StatusUnauthorized || status == http.StatusForbidden {
 			if strings.TrimSpace(strField(mCred, "refresh_token")) != "" {

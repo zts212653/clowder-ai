@@ -349,7 +349,7 @@ func (m *Manager) list(ctx context.Context, forceRefresh, snapshot bool) ListSna
 		liveIDs, dismissedLive, switchEvents = m.commitLiveForListLocked(&v, sig, results)
 	}
 	m.mu.Lock()
-	quotasCopy := maps.Clone(m.quotas)
+	quotasCopy := m.cloneQuotasLocked()
 	probesCopy := maps.Clone(m.providerProbes)
 	m.mu.Unlock()
 	m.vaultMu.Unlock()

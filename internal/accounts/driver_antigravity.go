@@ -512,7 +512,7 @@ func enrichAntigravityQuotaPlan(ctx context.Context, m *Manager, acc Account, is
 	}
 	if accessTok := clowderruntime.ExtractAntigravityAccessToken(authRaw); accessTok != "" {
 		planCtx, planCancel := context.WithTimeout(ctx, 4*time.Second)
-		plan, err := clowderruntime.FetchAntigravityPlan(planCtx, m.httpClient, m.agyCodeAssistBaseURL, accessTok)
+		plan, err := clowderruntime.FetchAntigravityPlan(planCtx, m.getHTTPClient(), m.agyCodeAssistBaseURL, accessTok)
 		planCancel()
 		if err == nil && plan != "" {
 			q.Plan = plan

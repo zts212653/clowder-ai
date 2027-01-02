@@ -132,7 +132,7 @@ func (m *Manager) fetchClaudeUsageRaw(ctx context.Context, accessTok string) (in
 	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
 	req.Header.Set("User-Agent", "claude-code/2.1.0")
 
-	resp, err := m.httpClient.Do(req)
+	resp, err := m.getHTTPClient().Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -257,7 +257,7 @@ func (m *Manager) observeClaudeRateLimit(owner string, info clowderruntime.Claud
 		v.Accounts[i].UpdatedAt = now
 	}
 	v.Accounts[i].Lapsed = ""
-	q := m.quotas[id]
+	q := m.quotaLocked(id)
 	var windows []usage.QuotaWindow
 	for _, w := range q.Windows {
 		windows = append(windows, usage.QuotaWindow{Name: w.Name, Group: w.Group, UsedPercent: w.UsedPercent, SpanSeconds: w.SpanSeconds, ResetsAt: w.ResetsAt, Display: w.Display})
@@ -268,7 +268,7 @@ func (m *Manager) observeClaudeRateLimit(owner string, info clowderruntime.Claud
 	}
 	q.Error = ""
 	v.Accounts[i].LastQuota = &q
-	m.quotas[id] = q
+	m.setQuotaLocked(id, q)
 	notify := m.quotaObserver
 	m.mu.Unlock()
 	err := m.writeVaultLocked(v)
