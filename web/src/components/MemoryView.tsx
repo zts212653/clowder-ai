@@ -332,7 +332,7 @@ export function MemoryView({
         creating={creating}
         onOpenSettings={() => setSettingsOpen(true)} onOpenMemberSettings={onOpenMemberSettings}
         onSetCreating={setCreating}
-        filters={<MemoryListFilters query={query} onQueryChange={setQuery} scopeFilter={scopeFilter} onScopeFilterChange={setScopeFilter} />}
+        filters={data.noMemories && !query.trim() && !scopeFilter ? null : <MemoryListFilters query={query} onQueryChange={setQuery} scopeFilter={scopeFilter} onScopeFilterChange={setScopeFilter} />}
         onClearFilters={() => { setQuery(""); setScopeFilter(""); }}
         onCreate={handleCreate} onNotice={reportNotice}
       />

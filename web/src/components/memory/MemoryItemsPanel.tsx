@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Brain, Folder, Pencil, Trash2 } from "lucide-react";
+import { Brain, Folder, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
@@ -154,14 +154,12 @@ export function MemoryItemsPanel({
                       : L("添加可用成员后，才能自动提炼对话。", "Add an available member to summarize conversations.")}
                   </span>
                 )}
-                <div className="mem-inline">
-                  {summary.state === "off" && (
-                    <button className="btn btn-sm primary" onClick={readyAgents.length ? onOpenSettings : onOpenMemberSettings}>
-                      {readyAgents.length ? L("设置自动摘要", "Set up auto summary") : L("添加成员", "Add member")}
-                    </button>
-                  )}
-                  <button className="btn btn-sm" onClick={() => onSetCreating(true)}>{L("新建记忆", "New memory")}</button>
-                </div>
+                {summary.state === "off" && (
+                  <button type="button" className="btn btn-sm" onClick={readyAgents.length ? onOpenSettings : onOpenMemberSettings}>
+                    <SlidersHorizontal size={13} />
+                    <span>{readyAgents.length ? L("设置自动摘要", "Set up auto summary") : L("添加成员", "Add member")}</span>
+                  </button>
+                )}
               </>
             )}
             {(debouncedQuery || scopeFilter) && <button type="button" className="btn btn-sm" onClick={onClearFilters}>{L("清空筛选", "Clear filters")}</button>}

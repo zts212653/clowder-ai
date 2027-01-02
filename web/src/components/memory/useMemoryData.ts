@@ -99,6 +99,8 @@ export function useMemoryData({ debouncedQuery, scopeFilter, view }: UseMemoryDa
   const [status, setStatus] = useState<MemoryStatus | null>(null);
   const [statusErr, setStatusErr] = useState<string | null>(null);
   const [items, setItems] = useState<MemoryItem[]>([]);
+  // Whether `items` came from a filtered load; a filtered empty result doesn't mean there are no memories.
+  const [itemsFiltered, setItemsFiltered] = useState(false);
   const [itemsLoading, setItemsLoading] = useState(true);
   const [itemsErr, setItemsErr] = useState<string | null>(null);
   const [dreams, setDreams] = useState<MemoryDreamRun[]>([]);
@@ -129,6 +131,7 @@ export function useMemoryData({ debouncedQuery, scopeFilter, view }: UseMemoryDa
       const res = await api.listMemoryItems(q, scope);
       if (seq !== itemsSeq.current) return;
       setItems(Array.isArray(res.items) ? res.items : []);
+      setItemsFiltered(Boolean(q || scope));
       setItemsErr(null);
     } catch (e) {
       if (seq === itemsSeq.current) setItemsErr(errorText(e));
@@ -171,6 +174,7 @@ export function useMemoryData({ debouncedQuery, scopeFilter, view }: UseMemoryDa
   return {
     status, setStatus, statusErr, setStatusErr,
     items, itemsLoading, itemsErr,
+    noMemories: items.length === 0 && !itemsFiltered,
     dreams, dreamsVersion, dreamsLoading, dreamsErr,
     loadStatus, loadItems, loadDreams,
     ...mutations,
