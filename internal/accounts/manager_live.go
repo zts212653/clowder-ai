@@ -13,6 +13,26 @@ import (
 	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
 )
 
+// liveSnapshot is protected by Manager.mu. A missing host login clears active
+// but keeps confirmed so a later account switch is distinguishable from a refresh.
+type liveSnapshot struct {
+	active, confirmed map[string]string
+	found             map[string]map[string]bool
+	dismissed         map[string]int
+	syncedAt          time.Time
+	specSig           string
+}
+
+func (s *liveSnapshot) invalidate() {
+	// Read-only event snapshots can still use the last observed identity.
+	s.syncedAt = time.Time{}
+	s.specSig = ""
+}
+
+func (s *liveSnapshot) fresh(ttl time.Duration) bool {
+	return s.active != nil && ttl > 0 && !s.syncedAt.IsZero() && time.Since(s.syncedAt) < ttl
+}
+
 type liveProbeResult struct {
 	adapter  string
 	found    []Account
@@ -51,33 +71,33 @@ func (m *Manager) probeAllDriversLive(ctx context.Context) []liveProbeResult {
 	return results
 }
 
-func (m *Manager) cachedLiveIDLocked(adapter string) string { return m.cachedLiveIDs[adapter] }
+func (m *Manager) cachedLiveIDLocked(adapter string) string { return m.live.active[adapter] }
 
 func (m *Manager) isLastConfirmedActive(adapter, accountID string) bool {
 	m.mu.Lock()
-	ok := m.lastConfirmedActiveIDs[adapter] == accountID
+	ok := m.live.confirmed[adapter] == accountID
 	m.mu.Unlock()
 	return ok
 }
 
 func (m *Manager) isLastLiveFound(adapter, accountID string) bool {
-	return m.lastLiveFoundIDs[adapter][accountID]
+	return m.live.found[adapter][accountID]
 }
 
 func (m *Manager) recordConfirmedLiveAccount(adapter, accountID string, invalidate bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if invalidate {
-		m.invalidateLiveCacheLocked()
+		m.live.invalidate()
 	}
-	if m.cachedLiveIDs == nil {
-		m.cachedLiveIDs = map[string]string{}
+	if m.live.active == nil {
+		m.live.active = map[string]string{}
 	}
-	if m.lastConfirmedActiveIDs == nil {
-		m.lastConfirmedActiveIDs = map[string]string{}
+	if m.live.confirmed == nil {
+		m.live.confirmed = map[string]string{}
 	}
-	m.cachedLiveIDs[adapter] = accountID
-	m.lastConfirmedActiveIDs[adapter] = accountID
+	m.live.active[adapter] = accountID
+	m.live.confirmed[adapter] = accountID
 }
 
 // withLiveVault probes host live credentials outside locks, merges them into the
@@ -114,7 +134,7 @@ func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) 
 	dismissedCounts := map[string]int{}
 	foundByAdapter := map[string]map[string]bool{}
 	for _, res := range results {
-		prevActiveID := m.lastConfirmedActiveIDs[res.adapter]
+		prevActiveID := m.live.confirmed[res.adapter]
 		foundIDs := make(map[string]bool, len(res.found))
 		for _, inc := range res.found {
 			id := inc.ID
@@ -165,17 +185,17 @@ func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) 
 			} else if credChanged {
 				switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonCredentialRefresh)
 			}
-			if m.lastConfirmedActiveIDs == nil {
-				m.lastConfirmedActiveIDs = map[string]string{}
+			if m.live.confirmed == nil {
+				m.live.confirmed = map[string]string{}
 			}
-			m.lastConfirmedActiveIDs[res.adapter] = nextActiveID
+			m.live.confirmed[res.adapter] = nextActiveID
 		} else if credChanged {
 			switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonCredentialRefresh)
 		}
 	}
-	m.lastDismissedLive = dismissedCounts
-	m.lastLiveFoundIDs = foundByAdapter
-	m.cachedLiveIDs = maps.Clone(liveIDs)
+	m.live.dismissed = dismissedCounts
+	m.live.found = foundByAdapter
+	m.live.active = maps.Clone(liveIDs)
 	return liveIDs, switchEvents, changed
 }
 
@@ -199,7 +219,7 @@ func (m *Manager) CheckAgentAccountReadiness(adapter, accountID string) AgentAcc
 		// of falsely declaring bound accounts removed.
 		return AgentAccountReadiness{}
 	}
-	probes := m.providerProbesSnapshot()
+	probes := m.providers.snapshot()
 
 	if accountID != "" {
 		return checkBoundAccountReadiness(v, probes, accountID)
@@ -296,119 +316,66 @@ func (m *Manager) ListFresh(ctx context.Context) ListSnapshot {
 
 func (m *Manager) Snapshot() ListSnapshot { return m.list(context.Background(), false, true) }
 
-func (m *Manager) tryCachedLiveForListLocked(sig string, forceRefresh, snapshot bool) (liveIDs map[string]string, dismissedLive map[string]int, ok bool) {
-	useCached := !forceRefresh &&
-		m.liveSyncTTL > 0 &&
-		!m.liveSyncedAt.IsZero() &&
-		time.Since(m.liveSyncedAt) < m.liveSyncTTL &&
-		m.liveSyncSpecSig == sig &&
-		m.cachedLiveIDs != nil
-	if !((snapshot && m.cachedLiveIDs != nil) || useCached) {
-		return nil, nil, false
-	}
-	return maps.Clone(m.cachedLiveIDs), maps.Clone(m.cachedDismissedLive), true
-}
-
-func (m *Manager) commitLiveForListLocked(v *VaultFile, sig string, results []liveProbeResult) (liveIDs map[string]string, dismissedLive map[string]int, switchEvents []SwitchEvent) {
-	var changed bool
-	liveIDs, switchEvents, changed = m.applyLiveProbeLocked(v, results)
-	if len(m.lastDismissedLive) > 0 {
-		dismissedLive = maps.Clone(m.lastDismissedLive)
-	}
-	if changed {
-		_ = m.writeVaultLocked(*v)
-	}
-	m.mu.Lock()
-	if m.liveSyncTTL > 0 {
-		m.cachedDismissedLive = maps.Clone(dismissedLive)
-		m.liveSyncSpecSig = sig
-		m.liveSyncedAt = time.Now()
-	}
-	m.mu.Unlock()
-	return liveIDs, dismissedLive, switchEvents
-}
-
 func (m *Manager) list(ctx context.Context, forceRefresh, snapshot bool) ListSnapshot {
-	specs := clowderruntime.AllSpecs()
-	sig := specSignature(specs)
-
+	sig := specSignature(clowderruntime.AllSpecs())
 	var v VaultFile
-	var liveIDs map[string]string
-	var dismissedLive map[string]int
-	var cacheHit bool
-	var waitFlight, myFlight chan struct{}
 	var switchEvents []SwitchEvent
-	var quotasCopy map[string]AccountQuota
-	var probesCopy map[string]APIProviderKeyProbe
-	m.vaultMu.Lock()
-	v = m.readVaultLocked()
-	m.mu.Lock()
-	liveIDs, dismissedLive, cacheHit = m.tryCachedLiveForListLocked(sig, forceRefresh, snapshot)
-	if cacheHit {
-		quotasCopy = m.cloneQuotasLocked()
-		probesCopy = m.cloneProviderProbesLocked()
-	} else if !forceRefresh && !snapshot {
-		if m.liveProbeFlight != nil {
-			waitFlight = m.liveProbeFlight
-		} else {
-			myFlight = make(chan struct{})
-			m.liveProbeFlight = myFlight
-		}
-	}
-	m.mu.Unlock()
-	m.vaultMu.Unlock()
-	finishFlight := func() {
-		if myFlight == nil {
-			return
-		}
-		m.mu.Lock()
-		if m.liveProbeFlight == myFlight {
-			m.liveProbeFlight = nil
-		}
-		m.mu.Unlock()
-		close(myFlight)
-		myFlight = nil
-	}
-	defer finishFlight()
-	if waitFlight != nil {
-		canceled := false
-		select {
-		case <-waitFlight:
-		case <-ctx.Done():
-			canceled = true
-		}
+	var flight chan struct{}
+	canceled := false
+	// Read the vault and its in-memory view together. Waiters always recheck
+	// after wakeup, including when a concurrent edit invalidated the result.
+	for {
 		m.vaultMu.Lock()
 		v = m.readVaultLocked()
 		m.mu.Lock()
-		liveIDs, dismissedLive, cacheHit = m.tryCachedLiveForListLocked(sig, forceRefresh, snapshot)
-		if !cacheHit && canceled {
-			liveIDs, dismissedLive, cacheHit = maps.Clone(m.cachedLiveIDs), maps.Clone(m.cachedDismissedLive), true
-		} else if !cacheHit && !forceRefresh && !snapshot && m.liveProbeFlight == nil {
-			myFlight = make(chan struct{})
-			m.liveProbeFlight = myFlight
-		}
-		if cacheHit {
-			quotasCopy = m.cloneQuotasLocked()
-			probesCopy = m.cloneProviderProbesLocked()
+		if canceled || snapshot && m.live.active != nil ||
+			!forceRefresh && m.live.specSig == sig && m.live.fresh(m.liveSyncTTL) {
+			break
 		}
 		m.mu.Unlock()
+		if !forceRefresh && !snapshot {
+			if pending := m.liveProbeFlight; pending != nil {
+				m.vaultMu.Unlock()
+				select {
+				case <-pending:
+				case <-ctx.Done():
+					canceled = true
+				}
+				continue
+			}
+			flight = make(chan struct{})
+			m.liveProbeFlight = flight
+		}
 		m.vaultMu.Unlock()
-	}
-	if !cacheHit {
+
 		results := m.probeAllDriversLive(ctx)
 		if !v.ProvidersSeeded {
 			m.discoverProviders()
 		}
 		m.vaultMu.Lock()
 		v = m.readVaultLocked()
-		liveIDs, dismissedLive, switchEvents = m.commitLiveForListLocked(&v, sig, results)
+		var changed bool
+		_, switchEvents, changed = m.applyLiveProbeLocked(&v, results)
+		if changed {
+			_ = m.writeVaultLocked(v)
+		}
+		if flight != nil {
+			m.liveProbeFlight = nil
+			close(flight)
+		}
 		m.mu.Lock()
-		quotasCopy = m.cloneQuotasLocked()
-		probesCopy = m.cloneProviderProbesLocked()
-		m.mu.Unlock()
-		m.vaultMu.Unlock()
+		m.live.specSig, m.live.syncedAt = sig, time.Now()
+		break
 	}
-	finishFlight()
+	liveIDs := maps.Clone(m.live.active)
+	var dismissedLive map[string]int
+	if !m.live.syncedAt.IsZero() && len(m.live.dismissed) != 0 {
+		dismissedLive = maps.Clone(m.live.dismissed)
+	}
+	quotasCopy := m.cloneQuotasLocked()
+	m.mu.Unlock()
+	probesCopy := m.providers.snapshot()
+	m.vaultMu.Unlock()
 	// Cold snapshots discover identity only. Switch hooks also schedule network probes.
 	if !snapshot {
 		m.notifySwitchEvents(switchEvents)
@@ -517,9 +484,9 @@ func (m *Manager) BestCodexAuth(ctx context.Context) (accessToken, accountID, em
 	v := m.readVault()
 	var liveID string
 	m.mu.Lock()
-	cacheHit := m.liveSyncTTL > 0 && !m.liveSyncedAt.IsZero() && time.Since(m.liveSyncedAt) < m.liveSyncTTL && m.cachedLiveIDs != nil
+	cacheHit := m.live.fresh(m.liveSyncTTL)
 	if cacheHit {
-		liveID = m.cachedLiveIDs[AdapterCodex]
+		liveID = m.live.active[AdapterCodex]
 	}
 	m.mu.Unlock()
 
@@ -587,7 +554,7 @@ func (m *Manager) PrepareProbeRuntime(ctx context.Context, adapter string) (Prep
 
 	v := m.readVault()
 	m.mu.Lock()
-	activeID := m.cachedLiveIDs[adp]
+	activeID := m.live.active[adp]
 	m.mu.Unlock()
 	var selected *Account
 	for i := range v.Accounts {

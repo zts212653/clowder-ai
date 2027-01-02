@@ -118,7 +118,7 @@ func TestReloginOfActiveAccountUpdatesHostCredential(t *testing.T) {
 		m, _, _, _ := newIsolatedTestManager(t)
 		live := filepath.Join(m.kimiHomeFn(), "credentials", "kimi-code.json")
 		writeTestFile(t, live, kimiTestCredential("v1", future, future))
-		m.ListFresh(ctx) // records lastConfirmedActiveIDs["kimi"]
+		m.ListFresh(ctx) // records live.confirmed["kimi"]
 
 		// Kimi revokes the host file so ReadLive now returns empty.
 		writeTestFile(t, live, []byte(`{"access_token":"dead","revoked_reason_code":"logout"}`))

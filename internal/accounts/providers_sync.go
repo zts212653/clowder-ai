@@ -277,8 +277,8 @@ func (m *Manager) ReconcileDSHProviders() error {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return nil
 	}
-	m.providerMu.Lock()
-	defer m.providerMu.Unlock()
+	m.providers.writeMu.Lock()
+	defer m.providers.writeMu.Unlock()
 	v := m.readVault()
 	hasDesiredYAML := false
 	for _, p := range v.Providers {

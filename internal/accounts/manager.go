@@ -32,43 +32,34 @@ const (
 // live host synchronization, atomic switching, Magpie import, per-account quota probing,
 // and optional auto-switch across every built-in CLI registered in runtime.BuiltinSpecs().
 type Manager struct {
-	vaultPath           string
-	probeInFlight       map[string]*quotaFlight
-	quotaObserver       func(context.Context, []AccountView)
-	directQuotaObserver func(usage.QuotaCard)
-	goKeyFlights        map[string]*goKeyFlight
+	vaultPath     string
+	probeInFlight map[string]*quotaFlight
+	quotaObserver func(context.Context, []AccountView)
 
 	// vaultMu serializes read-modify-replace, quota jobs and Close. Read-only
 	// routing takes an atomic file snapshot without waiting for a writer.
 	// Updates to shared quotas, live IDs and closed hold both locks in that order.
 	// Never wait for a profile, provider or vault lock while holding mu.
-	vaultMu                sync.Mutex
-	providerMu             sync.Mutex // host configuration sync, before vaultMu
-	mu                     sync.Mutex // in-memory state only
-	switchMu               sync.Mutex // serializes Switch live-credential handoffs without blocking m.mu
-	lifeCtx                context.Context
-	lifeCancel             context.CancelFunc
-	closed                 bool
-	bgWG                   sync.WaitGroup
-	quotas                 map[string]AccountQuota
-	providerProbes         map[string]APIProviderKeyProbe
-	profileMu              sync.Mutex
-	profileBatches         map[string]*profileBatch
-	profileLocks           map[string]*sync.Mutex
-	onSwitchFns            []func(SwitchEvent)
-	liveSyncTTL            time.Duration
-	capsCacheTTL           time.Duration
-	liveSyncedAt           time.Time
-	liveSyncSpecSig        string
-	liveProbeFlight        chan struct{}
-	cachedLiveIDs          map[string]string
-	lastConfirmedActiveIDs map[string]string
-	cachedDismissedLive    map[string]int
-	lastDismissedLive      map[string]int
-	lastLiveFoundIDs       map[string]map[string]bool
-	capsCachedAt           time.Time
-	capsCacheSpecSig       string
-	capsCache              []AdapterCapability
+	vaultMu          sync.Mutex
+	providers        providerManager
+	mu               sync.Mutex // in-memory state only
+	switchMu         sync.Mutex // serializes Switch live-credential handoffs without blocking m.mu
+	lifeCtx          context.Context
+	lifeCancel       context.CancelFunc
+	closed           bool
+	bgWG             sync.WaitGroup
+	quotas           map[string]AccountQuota
+	profileMu        sync.Mutex
+	profileBatches   map[string]*profileBatch
+	profileLocks     map[string]*sync.Mutex
+	onSwitchFns      []func(SwitchEvent)
+	liveSyncTTL      time.Duration
+	capsCacheTTL     time.Duration
+	live             liveSnapshot
+	liveProbeFlight  chan struct{} // guarded by vaultMu, only List joins a flight
+	capsCachedAt     time.Time
+	capsCacheSpecSig string
+	capsCache        []AdapterCapability
 
 	drivers      map[string]AccountDriver
 	adapterOrder map[string]int
@@ -98,7 +89,6 @@ type Manager struct {
 	geminiHomeFn         func() string
 	dshHomeFn            func() string
 	opencodeDBPathFn     func() string
-	onProviderChange     func(string)
 	opencodeAuthPathFn   func() string
 	piAgentDirFn         func() string
 	copilotHomeFn        func() string
@@ -171,7 +161,7 @@ func NewManager(vaultPath string) *Manager {
 		lifeCtx:              lifeCtx,
 		lifeCancel:           lifeCancel,
 		quotas:               map[string]AccountQuota{},
-		providerProbes:       map[string]APIProviderKeyProbe{},
+		providers:            providerManager{probes: make(map[string]APIProviderKeyProbe)},
 		liveSyncTTL:          8 * time.Second,
 		capsCacheTTL:         15 * time.Second,
 		drivers:              drivers,
@@ -232,12 +222,15 @@ func (m *Manager) Close() {
 	m.vaultMu.Lock()
 	m.mu.Lock()
 	m.closed = true
-	cancel := m.lifeCancel
 	m.mu.Unlock()
 	m.vaultMu.Unlock()
-	if cancel != nil {
-		cancel()
+	// Provider jobs check lifeCtx under their own lock before joining bgWG.
+	// Close admission on both paths before waiting for either group.
+	m.providers.mu.Lock()
+	if m.lifeCancel != nil {
+		m.lifeCancel()
 	}
+	m.providers.mu.Unlock()
 	m.bgWG.Wait()
 }
 
@@ -281,13 +274,6 @@ func specSignature(specs []clowderruntime.AdapterSpec) string {
 	return b.String()
 }
 
-func (m *Manager) invalidateLiveCacheLocked() {
-	m.liveSyncedAt = time.Time{}
-	m.liveSyncSpecSig = ""
-	// Keep the last identity for read-only event snapshots. liveSyncedAt invalidates List.
-	m.cachedDismissedLive = nil
-}
-
 // InvalidateCache clears the short-TTL live host sync and CLI capability caches
 // so the next List() or Capabilities() call probes the host immediately.
 func (m *Manager) InvalidateCache() {
@@ -295,7 +281,7 @@ func (m *Manager) InvalidateCache() {
 		return
 	}
 	m.mu.Lock()
-	m.invalidateLiveCacheLocked()
+	m.live.invalidate()
 	m.capsCachedAt = time.Time{}
 	m.capsCacheSpecSig = ""
 	m.capsCache = nil
@@ -516,7 +502,7 @@ func (m *Manager) writeVaultLocked(v VaultFile) error {
 		return err
 	}
 	m.mu.Lock()
-	m.invalidateLiveCacheLocked()
+	m.live.invalidate()
 	m.mu.Unlock()
 	return nil
 }
@@ -713,21 +699,6 @@ func (m *Manager) cloneQuotasLocked() map[string]AccountQuota {
 		out[k] = v
 	}
 	return out
-}
-
-func (m *Manager) OnProviderChange(fn func(string)) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.onProviderChange = fn
-}
-
-func (m *Manager) notifyProviderChange(preset string) {
-	m.mu.Lock()
-	fn := m.onProviderChange
-	m.mu.Unlock()
-	if fn != nil {
-		fn(preset)
-	}
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {

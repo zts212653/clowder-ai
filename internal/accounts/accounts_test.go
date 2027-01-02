@@ -500,7 +500,7 @@ func TestListCachesLiveSyncSkipsUnchangedVaultWritesAndBestCodexAuthIsTargeted(t
 
 	// 3. Even after TTL expiry, rescanning unchanged host credentials must NOT rewrite accounts.json.
 	m.mu.Lock()
-	m.liveSyncedAt = time.Now().Add(-time.Minute)
+	m.live.syncedAt = time.Now().Add(-time.Minute)
 	m.mu.Unlock()
 	snap3 := m.List(ctx)
 	if len(snap3.Accounts) != 1 || snap3.Accounts[0].Email != "cache-a@example.com" {
@@ -513,8 +513,8 @@ func TestListCachesLiveSyncSkipsUnchangedVaultWritesAndBestCodexAuthIsTargeted(t
 
 	// 4. BestCodexAuth on cold live cache must ONLY inspect Codex (zero Claude/Antigravity keychain calls).
 	m.mu.Lock()
-	m.liveSyncedAt = time.Time{}
-	m.cachedLiveIDs = nil
+	m.live.syncedAt = time.Time{}
+	m.live.active = nil
 	m.mu.Unlock()
 	callsBeforeBest := cmdCalls.Load()
 	tok, aid, email, ok := m.BestCodexAuth(ctx)

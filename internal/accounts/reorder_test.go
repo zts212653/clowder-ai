@@ -216,6 +216,7 @@ func TestDeleteProviderKeyPromotesFirstRemainingKey(t *testing.T) {
 	m, _ := seedVaultForReorderTest(t, VaultFile{
 		Providers: []APIProvider{{
 			ID:       "p1",
+			Targets:  map[string]bool{AdapterPi: true},
 			Preset:   "custom",
 			Name:     "GW",
 			Protocol: ProviderProtocolOpenAI,
@@ -227,13 +228,21 @@ func TestDeleteProviderKeyPromotesFirstRemainingKey(t *testing.T) {
 			},
 		}},
 	})
+	var log switchLog
+	m.OnSwitch(log.add)
+	alias := "renamed backup"
+	if _, err := m.UpdateProviderKey(ctx, "p1", "k3", UpdateAPIProviderKeyRequest{Alias: &alias}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := m.ReorderProviderKeys(ctx, "p1", []string{"k1", "k3", "k2"}); err != nil {
 		t.Fatal(err)
 	}
+	log.want(t)
 	view, _, err := m.DeleteProviderKey(ctx, "p1", "k1")
 	if err != nil {
 		t.Fatalf("DeleteProviderKey: %v", err)
 	}
+	log.want(t, SwitchEvent{Adapter: AdapterPi, Reason: SwitchReasonProviderChange})
 	if len(view.Keys) != 2 || view.Keys[0].ID != "k3" || !view.Keys[0].Active {
 		t.Fatalf("expected k3 promoted to default after deleting k1, got %+v", view.Keys)
 	}

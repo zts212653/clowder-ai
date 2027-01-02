@@ -32,12 +32,6 @@ type quotaJob struct {
 	stale    bool
 }
 
-func (m *Manager) SetDirectQuotaObserver(fn func(usage.QuotaCard)) {
-	m.mu.Lock()
-	m.directQuotaObserver = fn
-	m.mu.Unlock()
-}
-
 func (m *Manager) SetQuotaObserver(fn func(context.Context, []AccountView)) {
 	m.mu.Lock()
 	m.quotaObserver = fn

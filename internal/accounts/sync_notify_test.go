@@ -268,7 +268,7 @@ func TestSyncLiveDistinguishesRefreshFromActiveSwitch(t *testing.T) {
 		t.Fatalf("non-active credential update events = %v, want credential_refresh", evs)
 	}
 
-	// 7. Manual Switch(B->A) succeeds -> active_switch and updates cachedLiveIDs.
+	// 7. Manual Switch(B->A) succeeds -> active_switch and updates live.active.
 	if _, err := m.Switch(ctx, idA); err != nil {
 		t.Fatalf("Switch(B->A) failed: %v", err)
 	}
