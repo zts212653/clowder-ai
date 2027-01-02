@@ -1,0 +1,10 @@
+{
+  "codex": {"port": 18003, "model": "mock-model"},
+  "opencode": {"port": 18004, "model": "reader"},
+  "pi": {"port": 18005, "model": "mock-model"},
+  "claude": {"port": 18006, "model": "mock-model"},
+  "qwen": {"port": 18007, "model": "offline"},
+  "gemini": {"port": 18008, "model": "gemini-3-flash-preview"},
+  "kimi": {"port": 18009, "model": "mock-model"},
+  "deepseek": {"port": 18010, "model": "mock-model"}
+}
