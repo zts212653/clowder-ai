@@ -1,4 +1,3 @@
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { UsageQuotaCard } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
@@ -9,24 +8,25 @@ const ranges: TrendRange[] = ["cycle", "24h", "7d", "30d"];
 const percent = (value: number) => Math.round(value * 10) / 10 + "%";
 
 interface Props {
+  /** 收起时不画，但组件留着，再展开还是上次选的分组和范围。 */
+  open: boolean;
   card: UsageQuotaCard;
   showRemaining: boolean;
   nowMs: number;
   foot?: ReactNode;
 }
 
-export function QuotaTrendChart({ card, showRemaining, nowMs, foot }: Props) {
+export function QuotaTrendChart({ open, card, showRemaining, nowMs, foot }: Props) {
   const { L } = useI18n();
-  const [open, setOpen] = useState(false);
   const [range, setRange] = useState<TrendRange>("cycle");
   const [group, setGroup] = useState<string>();
   const [hover, setHover] = useState<{ x: number; y: number }>();
+  if (!open) return null;
   const numeric = (card.windows ?? []).filter(w => !w.display && Number.isFinite(w.usedPercent));
-  if (!numeric.length) return foot;
   const groups = [...new Set(numeric.map(w => w.group ?? ""))];
   const current = group !== undefined && groups.includes(group) ? group : groups[0];
   const windows = numeric.filter(w => (w.group ?? "") === current);
-  const model = open && buildQuotaTrendModel(windows, range, showRemaining, nowMs, !!card.error, card.readAt);
+  const model = buildQuotaTrendModel(windows, range, showRemaining, nowMs, !!card.error, card.readAt);
   const labels = { cycle: L("本周期", "Cycle"), "24h": L("24小时", "24h"), "7d": L("7天", "7d"), "30d": L("30天", "30d") };
   const date = (ms: number) => new Date(ms).toLocaleString(L("zh-CN", "en-US"), {
     month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -83,19 +83,13 @@ export function QuotaTrendChart({ card, showRemaining, nowMs, foot }: Props) {
   return (
     <div className="quota-trend">
       <div className="quota-trend-head">
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          {showRemaining ? L("剩余额度走势", "Quota trend") : L("已用额度走势", "Usage trend")}
-        </button>
-        {open ? <div>{ranges.map(r => <button type="button" key={r} aria-pressed={range === r}
-          onClick={() => setRange(r)}>{labels[r]}</button>)}</div> : foot}
+        {groups.length > 1 && <div>{groups.map(g => <button type="button" key={g} aria-pressed={g === current}
+          onClick={() => setGroup(g)}>{g || L("其他", "Other")}</button>)}</div>}
+        <div>{ranges.map(r => <button type="button" key={r} aria-pressed={range === r}
+          onClick={() => setRange(r)}>{labels[r]}</button>)}</div>
       </div>
-      {open && groups.length > 1 && <div className="quota-trend-groups">
-        {groups.map(g => <button type="button" key={g} aria-pressed={g === current}
-          onClick={() => setGroup(g)}>{g || L("其他", "Other")}</button>)}
-      </div>}
-      {model && renderPlot(model)}
-      {open && foot}
+      {renderPlot(model)}
+      {foot}
     </div>
   );
 }

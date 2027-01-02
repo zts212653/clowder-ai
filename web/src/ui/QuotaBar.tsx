@@ -26,8 +26,6 @@ interface QuotaBarProps {
   fillPct: number;
   tone: QuotaBarTone;
   pace: QuotaPaceResult | null;
-  /** Keep the right-side pace slot reserved so sibling bars in the same card align. */
-  reservePaceSlot?: boolean;
   haloColor?: string;
 }
 
@@ -35,7 +33,6 @@ export function QuotaBar({
   fillPct,
   tone,
   pace,
-  reservePaceSlot = false,
   haloColor,
 }: QuotaBarProps) {
   const clampedFill = Math.min(100, Math.max(0, fillPct));
@@ -60,14 +57,7 @@ export function QuotaBar({
           />
         )}
       </div>
-      {(pace || reservePaceSlot) && (
-        <span
-          className={pace ? PACE_SLOT_CLASS[pace.status] : "quota-pace-slot"}
-          aria-hidden={pace ? undefined : true}
-        >
-          {pace ? pace.label : ""}
-        </span>
-      )}
+      {pace && <span className={PACE_SLOT_CLASS[pace.status]}>{pace.label}</span>}
     </div>
   );
 }
