@@ -244,9 +244,7 @@ func (m *Manager) ThemeEditor(id string, template bool) (ThemePreview, error) {
 	if template {
 		return themeTemplate(id)
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.snapshotTheme(id, m.readRegistryLocked())
+	return m.readThemeSnapshot(id)
 }
 func (m *Manager) ExportTheme(id string) ([]byte, error) {
 	v, err := m.ThemeEditor(id, false)
@@ -361,19 +359,7 @@ func (m *Manager) InspectTheme(data []byte) (ThemePreview, error) {
 	if err != nil {
 		return v, err
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	reg := m.readRegistryLocked()
-	err = m.themeConflict(reg, v.Manifest.ID, v.Manifest.Name, "")
-	if errors.Is(err, ErrThemeConflict) {
-		v.Conflict = true
-		v.ConflictKind, v.Existing = m.inspectConflictLocked(reg, v.Manifest.ID, v.Manifest.Name)
-		if v.ConflictKind == "" {
-			v.ConflictKind = "name"
-		}
-		err = nil
-	}
-	return v, err
+	return m.inspectThemeConflicts(v)
 }
 
 // InspectThemeZip validates a theme ZIP archive without touching the plugin registry.
@@ -537,10 +523,7 @@ func (m *Manager) writeTheme(v ThemePreview, kind, source, revision, match strin
 	if _, err := ParseManifest(stage); err != nil {
 		return v, errPackage
 	}
-	m.mu.Lock()
-	err = m.commitTheme(stage, v, kind, source, revision, match, m.writeRegistryLocked)
-	m.mu.Unlock()
-	if err != nil {
+	if err := m.commitSavedTheme(stage, v, kind, source, revision, match); err != nil {
 		return v, err
 	}
 	m.Reload()

@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -575,6 +576,156 @@ func (m *Manager) RemoveContext(ctx context.Context, id string) error {
 	finish(false)
 	m.Reload()
 	return nil
+}
+
+func (m *Manager) commitInstalledPlugins(discovered []discoveredPlugin, only []string, srcType, src, ref, commit string) ([]installedPluginCommit, []string, error) {
+	onlySet := map[string]bool{}
+	for _, id := range only {
+		if s := strings.ToLower(strings.TrimSpace(id)); s != "" {
+			onlySet[s] = true
+		}
+	}
+	builtins := builtinIDSet()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	reg := m.readRegistryLocked()
+	var commits []installedPluginCommit
+	var skipped []string
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	rollbackSwapped := func() {
+		for i := len(commits) - 1; i >= 0; i-- {
+			c := commits[i]
+			if c.BackupDir != "" {
+				_ = restorePluginDirBackup(m.dir, c.ID, c.BackupDir)
+			} else {
+				_ = procutil.RemoveAll(filepath.Join(m.dir, c.ID))
+			}
+		}
+	}
+
+	for _, dp := range discovered {
+		id := dp.Manifest.ID
+		if len(onlySet) > 0 && !onlySet[id] {
+			continue
+		}
+		if builtins[id] {
+			skipped = append(skipped, fmt.Sprintf("%s（与内置 CLI 同名，已跳过）", id))
+			continue
+		}
+		if reg.Plugins[id].SourceType == themeOwned || strings.HasPrefix(id, "theme-") && hasThemeMetadata(m.dir, id) {
+			rollbackSwapped()
+			return nil, nil, ErrThemeConflict
+		}
+		backupDir, err := stagePluginDirSwap(m.dir, id, dp.Dir)
+		if err != nil {
+			rollbackSwapped()
+			return nil, nil, fmt.Errorf("安装插件 %q 失败: %w", id, err)
+		}
+		prev, existed := reg.Plugins[id]
+		installedAt, enabled := now, true
+		if existed {
+			if prev.InstalledAt != "" {
+				installedAt = prev.InstalledAt
+			}
+			enabled = prev.Enabled
+		}
+		reg.Plugins[id] = RegistryEntry{
+			ID: id, Enabled: enabled, SourceType: srcType, Source: src, Subpath: dp.Subpath,
+			Ref: ref, Commit: commit, InstalledVersion: dp.Manifest.Version,
+			InstalledAt: installedAt, UpdatedAt: now,
+		}
+		delete(reg.DismissedBundled, id)
+		commits = append(commits, installedPluginCommit{
+			ID:          id,
+			Manifest:    dp.Manifest,
+			Existed:     existed,
+			PrevEntry:   prev,
+			PrevVersion: prev.InstalledVersion,
+			BackupDir:   backupDir,
+		})
+	}
+	if len(commits) == 0 {
+		if len(skipped) > 0 {
+			return nil, skipped, fmt.Errorf("没有可安装的插件: %s", strings.Join(skipped, "; "))
+		}
+		return nil, nil, errors.New("未匹配到任何可安装的插件")
+	}
+	if err := m.writeRegistryLocked(reg); err != nil {
+		rollbackSwapped()
+		return nil, nil, err
+	}
+	return commits, skipped, nil
+}
+
+func (m *Manager) commitPluginUpdate(c *updateCandidate, src discoveredPlugin, commit string) (prevEntry RegistryEntry, prevVer, backupDir string, applied bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	reg := m.readRegistryLocked()
+	entry, ok := reg.Plugins[c.ID]
+	if ok && !c.UpdateAvailable {
+		// A concurrent check may already have advanced exactly this baseline.
+		verified := c.entry
+		verified.Commit = commit
+		if entry == verified {
+			return RegistryEntry{}, "", "", false, nil
+		}
+	}
+	if !ok || entry != c.entry {
+		return RegistryEntry{}, "", "", false, fmt.Errorf("插件 %q 登记已变化，请重试", c.ID)
+	}
+	prevEntry = entry
+	prevVer = entry.InstalledVersion
+	if c.UpdateAvailable {
+		var swapErr error
+		backupDir, swapErr = stagePluginDirSwap(m.dir, c.ID, src.Dir)
+		if swapErr != nil {
+			return RegistryEntry{}, "", "", false, swapErr
+		}
+		entry.InstalledVersion = c.LatestVersion
+		entry.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	entry.Commit = commit
+	reg.Plugins[c.ID] = entry
+	if err := m.writeRegistryLocked(reg); err != nil {
+		if backupDir != "" {
+			_ = restorePluginDirBackup(m.dir, c.ID, backupDir)
+		}
+		return RegistryEntry{}, "", "", false, err
+	}
+	if lp := m.loadedPluginLocked(c.ID); !c.UpdateAvailable && lp != nil {
+		lp.Entry = entry
+	}
+	return prevEntry, prevVer, backupDir, true, nil
+}
+
+func (m *Manager) readThemeSnapshot(id string) (ThemePreview, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.snapshotTheme(id, m.readRegistryLocked())
+}
+
+func (m *Manager) inspectThemeConflicts(v ThemePreview) (ThemePreview, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	reg := m.readRegistryLocked()
+	err := m.themeConflict(reg, v.Manifest.ID, v.Manifest.Name, "")
+	if errors.Is(err, ErrThemeConflict) {
+		v.Conflict = true
+		v.ConflictKind, v.Existing = m.inspectConflictLocked(reg, v.Manifest.ID, v.Manifest.Name)
+		if v.ConflictKind == "" {
+			v.ConflictKind = "name"
+		}
+		err = nil
+	}
+	return v, err
+}
+
+func (m *Manager) commitSavedTheme(stage string, v ThemePreview, kind, source, revision, match string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.commitTheme(stage, v, kind, source, revision, match, m.writeRegistryLocked)
 }
 
 func readRegistryFile(dir string) RegistryFile {
