@@ -453,25 +453,68 @@ func (e *Engine) lockRestartDispatch(ctx context.Context, shutdown <-chan struct
 	}
 }
 
-func (e *Engine) withBusySlot(topicID, agentID string, fn func(*agentSlot)) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	s := e.slotLocked(slotKey{topicID: topicID, agentID: agentID})
-	if s == nil || !s.busy {
-		return false
+func (e *Engine) busySlotLocked(key slotKey) *agentSlot {
+	if s := e.slotLocked(key); s != nil && s.busy {
+		return s
 	}
-	fn(s)
-	return true
+	return nil
 }
 
-func (e *Engine) forEachBusySlot(fn func(slotKey, *agentSlot)) {
+func (e *Engine) activeThread(topicID, agentID, kind string) (string, string) {
+	if topicID == "" || agentID == "" {
+		return "", ""
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.forEachSlotLocked(func(k slotKey, s *agentSlot) {
-		if s != nil && s.busy {
-			fn(k, s)
+	if s := e.busySlotLocked(slotKey{topicID: topicID, agentID: agentID}); s != nil && s.thread.kind == kind {
+		return s.thread.deviceID, s.thread.threadID
+	}
+	return "", ""
+}
+
+func (e *Engine) setTurnPing(topicID, agentID, reason string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.busySlotLocked(slotKey{topicID: topicID, agentID: agentID}); s != nil {
+		s.pingReason = reason
+		return s.activeMsgID
+	}
+	return ""
+}
+
+// A deferred card needs a streaming host. An immediately published card
+// also suppresses automatic handoff while a local turn is starting.
+func (e *Engine) markSlotProposedApproval(topicID, agentID string, deferred bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.busySlotLocked(slotKey{topicID: topicID, agentID: agentID}); s != nil && (!deferred || s.activeMsgID != "") {
+		s.proposedApproval = true
+	}
+}
+
+// MarkPeerReplySentOutOfBand prevents the local summary from being sent to the peer a second time.
+func (e *Engine) MarkPeerReplySentOutOfBand(topicID, agentID string) {
+	key := slotKey{topicID: strings.TrimSpace(topicID), agentID: strings.TrimSpace(agentID)}
+	if key.topicID == "" || key.agentID == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.busySlotLocked(key); s != nil {
+		s.peerRepliedOutOfBand = true
+	}
+}
+
+func (e *Engine) activeSegments() []*runSegment {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var segs []*runSegment
+	e.forEachSlotLocked(func(_ slotKey, s *agentSlot) {
+		if s != nil && s.busy && s.activeSeg != nil {
+			segs = append(segs, s.activeSeg)
 		}
 	})
+	return segs
 }
 
 func (e *Engine) topicStopEpochValue(topicID string) uint64 {
@@ -500,7 +543,7 @@ func (e *Engine) activeApprovalHost(topicID, agentID string) (msgID string, defe
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	key := slotKey{topicID: topicID, agentID: agentID}
-	if s := e.slotLocked(key); s != nil && s.busy && s.activeMsgID != "" {
+	if s := e.busySlotLocked(key); s != nil && s.activeMsgID != "" {
 		return s.activeMsgID, s.active != nil && !s.finalizing && s.effectiveChannel() == store.ChannelPublic
 	}
 	return e.latestPublicRemoteMsgIDLocked(key)
@@ -578,4 +621,34 @@ func (e *Engine) ActiveAgentStates(topicID string) map[string]ActiveAgentState {
 		out[k.agentID] = st
 	})
 	return out
+}
+
+func (e *Engine) snapshotActiveByTopic() map[string][]slotActivitySnapshot {
+	var byTopic map[string][]slotActivitySnapshot
+	e.mu.Lock()
+	e.forEachSlotLocked(func(k slotKey, s *agentSlot) {
+		if s == nil || !s.busy {
+			return
+		}
+		if byTopic == nil {
+			byTopic = map[string][]slotActivitySnapshot{}
+		}
+		byTopic[k.topicID] = append(byTopic[k.topicID], slotActivitySnapshot{
+			agentID:     k.agentID,
+			channel:     s.effectiveChannel(),
+			activity:    s.lastActivity,
+			recentTools: slices.Clone(s.recentTools),
+			recentPaths: slices.Clone(s.recentPaths),
+			liveTail:    s.liveTail,
+			startedAt:   s.startedAt,
+			lastEventAt: s.lastEventAt,
+		})
+	})
+	e.mu.Unlock()
+	for tid := range byTopic {
+		sort.Slice(byTopic[tid], func(i, j int) bool {
+			return byTopic[tid][i].agentID < byTopic[tid][j].agentID
+		})
+	}
+	return byTopic
 }

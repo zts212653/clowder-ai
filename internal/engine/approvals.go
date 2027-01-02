@@ -225,7 +225,7 @@ func (e *Engine) CreateApproval(ctx context.Context, in CreateApprovalInput) (st
 		return store.Approval{}, err
 	}
 	if stageDeferred {
-		e.markSlotProposedApproval(topicID, fromID)
+		e.markSlotProposedApproval(topicID, fromID, true)
 		applog.Info("engine", "approval.deferred", "id", created.ID, "topic", applog.ShortID(topicID), "agent", fromID, "source", applog.ShortID(created.SourceMessageID))
 		if !e.isApprovalHostStillRunning(topicID, fromID) {
 			if msg, mErr := e.store.GetMessage(ctx, created.SourceMessageID); mErr != nil || msg.Status == store.StatusComplete {
@@ -365,14 +365,6 @@ func (e *Engine) resolveApprovalSender(ctx context.Context, topicID, rawFromAgen
 func (e *Engine) isApprovalHostStillRunning(topicID, agentID string) bool {
 	_, canDefer := e.activeApprovalHost(topicID, agentID)
 	return canDefer
-}
-
-func (e *Engine) markSlotProposedApproval(topicID, agentID string) {
-	e.withBusySlot(topicID, agentID, func(s *agentSlot) {
-		if s.activeMsgID != "" {
-			s.proposedApproval = true
-		}
-	})
 }
 
 func (e *Engine) publishDeferredApprovalByID(ctx context.Context, topicID, approvalID, finalMsgID string) (store.Approval, bool) {
@@ -651,9 +643,7 @@ func (e *Engine) finalizeCreatedApproval(
 		e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: cardMsg})
 	}
 	if fromID != "" {
-		e.withBusySlot(tp.ID, fromID, func(s *agentSlot) {
-			s.proposedApproval = true
-		})
+		e.markSlotProposedApproval(tp.ID, fromID, false)
 	}
 
 	// Surface topic attention status (same lifecycle rule as PingHuman).

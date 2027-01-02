@@ -34,18 +34,19 @@ func summarizeSteerPreview(content string, attachments []store.Attachment) strin
 var errSteerNotPublicTurn = errors.New("steer target is running a non-public turn")
 
 type steerRequest struct {
-	topicID      string
-	agentID      string
-	text         string
-	seenMsgID    string
-	attachments  []runtime.Attachment
-	publicOnly   bool
-	splitSegment bool
-	deferSplit   bool
-	localOnly    bool
-	eventMeta    *store.EventMeta
-	allowSlot    func(*agentSlot) bool
-	onDelivered  func() (string, error)
+	topicID       string
+	agentID       string
+	text          string
+	seenMsgID     string
+	attachments   []runtime.Attachment
+	publicOnly    bool
+	splitSegment  bool
+	deferSplit    bool
+	localOnly     bool
+	eventMeta     *store.EventMeta
+	thread        turnThread
+	requireThread bool
+	onDelivered   func() (string, error)
 }
 
 // steerPublic steers only into an active public-channel turn with segment splitting.
@@ -89,7 +90,8 @@ func (e *Engine) steerLocal(req steerRequest) (bool, error) {
 		if req.publicOnly && s.effectiveChannel() != store.ChannelPublic {
 			return false, true
 		}
-		if req.allowSlot != nil && !req.allowSlot(s) {
+		bound := s.thread.threadID != "" && s.thread.kind == req.thread.kind
+		if (req.requireThread || bound) && (req.thread.threadID == "" || s.thread != req.thread) {
 			return false, false
 		}
 		return true, false

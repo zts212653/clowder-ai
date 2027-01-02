@@ -99,10 +99,7 @@ type slotTurnState struct {
 	activeSeg            *runSegment
 	activeParallel       *parallelGroup
 	activeReturnTo       string
-	activeFriendDeviceID string
-	activeFriendThreadID string
-	activeDeviceID       string
-	activeDeviceThreadID string
+	thread               turnThread
 	dmSentTargets        map[slotKey]bool
 	pingReason           string
 	pendingAction        *store.ActionIntent
@@ -728,27 +725,22 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 	if handleReady == nil {
 		handleReady = make(chan struct{})
 	}
-	friendDevID, friendThreadID := extractFriendTriggerContext(task.trigger)
-	devID, devThreadID := extractDeviceTriggerContext(task.trigger)
 	prevCrossTopicDM := s.lastCrossTopicDM
 	nextCrossTopicDM := isCrossTopicDMTask(task)
 	s.lastChannel, s.lastReturnTo, s.lastCrossTopicDM = "", "", false
 	s.slotTurnState = slotTurnState{
-		active:               cancel,
-		handleReady:          handleReady,
-		activeChannel:        task.replyChannel,
-		activeCrossTopicDM:   nextCrossTopicDM,
-		activeTriggerID:      task.trigger.ID,
-		activeParallel:       task.parallel,
-		activeReturnTo:       task.returnToAgentID,
-		activeFriendDeviceID: friendDevID,
-		activeFriendThreadID: friendThreadID,
-		activeDeviceID:       devID,
-		activeDeviceThreadID: devThreadID,
-		dmSentTargets:        map[slotKey]bool{},
-		startedAt:            time.Now().UTC(),
-		lastActivity:         "启动中",
-		hopDepth:             task.hopDepth,
+		active:             cancel,
+		handleReady:        handleReady,
+		activeChannel:      task.replyChannel,
+		activeCrossTopicDM: nextCrossTopicDM,
+		activeTriggerID:    task.trigger.ID,
+		activeParallel:     task.parallel,
+		activeReturnTo:     task.returnToAgentID,
+		thread:             messageThread(task.trigger),
+		dmSentTargets:      map[slotKey]bool{},
+		startedAt:          time.Now().UTC(),
+		lastActivity:       "启动中",
+		hopDepth:           task.hopDepth,
 	}
 	e.mu.Unlock()
 	if prevCrossTopicDM != nextCrossTopicDM {

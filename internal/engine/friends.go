@@ -8,7 +8,7 @@ import (
 	"unicode"
 
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
-	"github.com/meow-club/clowder-ai-air/internal/runtime"
+
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -43,33 +43,36 @@ const (
 	FriendDeviceIDEnv = "CLOWDER_FRIEND_DEVICE_ID"
 )
 
-func extractFriendTriggerContext(msg store.Message) (friendDeviceID, threadID string) {
-	if msg.SenderType != store.SenderEvent || msg.EventMeta == nil || msg.EventMeta.EventType != FriendEventType {
-		return "", ""
+// A turn has one reply destination. Kind keeps owned devices and friends
+// distinct even when their device and thread IDs happen to match.
+type turnThread struct{ kind, deviceID, threadID string }
+
+func messageThread(msg store.Message) turnThread {
+	meta := msg.EventMeta
+	if msg.SenderType != store.SenderEvent || meta == nil {
+		return turnThread{}
 	}
-	friendDeviceID = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(msg.EventMeta.SourceID), "friend:"))
-	if !reSafeFriendID.MatchString(friendDeviceID) {
-		return "", ""
+	var prefix string
+	switch meta.EventType {
+	case FriendEventType:
+		prefix = "friend:"
+	case DeviceEventType:
+		prefix = "device:"
+	default:
+		return turnThread{}
 	}
-	tid, _, _, _, _ := parseFriendEventTopicKeyFull(msg.EventMeta.TopicKey)
+	deviceID := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(meta.SourceID), prefix))
+	tid, _, _, _, _ := parseFriendEventTopicKeyFull(meta.TopicKey)
 	tid = strings.TrimSpace(tid)
-	if !reSafeFriendID.MatchString(tid) {
-		return "", ""
+	if !reSafeFriendID.MatchString(deviceID) || !reSafeFriendID.MatchString(tid) {
+		return turnThread{kind: meta.EventType}
 	}
-	return friendDeviceID, tid
+	return turnThread{kind: meta.EventType, deviceID: deviceID, threadID: tid}
 }
 
-// ActiveFriendTurnBinding returns the (friendDeviceID, threadID) currently bound to
-// an active local turn for (topicID, agentID), if that turn was woken by an incoming friend message.
+// ActiveFriendTurnBinding returns the friend reply destination for this turn.
 func (e *Engine) ActiveFriendTurnBinding(topicID, agentID string) (string, string) {
-	if topicID == "" || agentID == "" {
-		return "", ""
-	}
-	var devID, threadID string
-	e.withBusySlot(topicID, agentID, func(s *agentSlot) {
-		devID, threadID = s.activeFriendDeviceID, s.activeFriendThreadID
-	})
-	return devID, threadID
+	return e.activeThread(topicID, agentID, FriendEventType)
 }
 
 func (e *Engine) formatExternalEventPromptForLocale(m store.Message, loc i18n.Locale) string {
@@ -443,12 +446,8 @@ func (e *Engine) deliverFriendReplyToWorkTopic(
 	}
 	e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: dmMsg})
 
-	steerPrompt := e.formatExternalEventPromptForLocale(dmMsg, loc)
-	if attBlock := formatAttachmentBlockForLocale(dmMsg.Attachments, loc); attBlock != "" {
-		steerPrompt += "\n\n" + attBlock
-	}
 	routingNote := formatFriendRoutingNote(senderLabel, true, in.FromHuman, loc)
-	e.steerOrEnqueueFriendMessage(tp.ID, replyTargetID, false, dmMsg, in.Hop, steerPrompt, routingNote)
+	e.deliverThreadMessage(dmMsg, replyTargetID, routingNote, false, loc)
 	return FriendIncomingOutcome{
 		TopicID:       tp.ID,
 		AgentID:       replyTargetID,
@@ -522,12 +521,8 @@ func (e *Engine) deliverFriendToThreadTopic(
 		}, nil
 	}
 
-	steerPrompt := e.formatExternalEventPromptForLocale(msg, loc)
-	if attBlock := formatAttachmentBlockForLocale(msg.Attachments, loc); attBlock != "" {
-		steerPrompt += "\n\n" + attBlock
-	}
 	routingNote := formatFriendRoutingNote(senderLabel, false, in.FromHuman, loc)
-	e.steerOrEnqueueFriendMessage(targetTopic.ID, targetID, true, msg, in.Hop, steerPrompt, routingNote)
+	e.deliverThreadMessage(msg, targetID, routingNote, true, loc)
 	return FriendIncomingOutcome{
 		TopicID:       targetTopic.ID,
 		AgentID:       targetID,
@@ -570,45 +565,22 @@ func formatFriendRoutingNote(who string, isWorkReply, fromHuman bool, loc i18n.L
 	}
 }
 
-func (e *Engine) steerOrEnqueueFriendMessage(topicID, agentID string, isFriendTopic bool, msg store.Message, hop int, steerPrompt, routingNote string) {
-	incomingFriendID, incomingThreadID := extractFriendTriggerContext(msg)
-	rtAtts := toRuntimeAttachments(msg.Attachments)
-	if e.trySteerFriendActive(topicID, agentID, isFriendTopic, incomingFriendID, incomingThreadID, steerPrompt, msg.ID, rtAtts...) {
-		return
+func (e *Engine) deliverThreadMessage(msg store.Message, agentID, routingNote string, dedicatedFriend bool, loc i18n.Locale) {
+	prompt := e.formatExternalEventPromptForLocale(msg, loc)
+	if block := formatAttachmentBlockForLocale(msg.Attachments, loc); block != "" {
+		prompt += "\n\n" + block
 	}
-	_ = e.enqueue(queuedTask{
-		topicID:     topicID,
-		agentID:     agentID,
-		trigger:     msg,
-		hopDepth:    hop,
-		routingNote: routingNote,
-	})
-}
-
-func (e *Engine) trySteerFriendActive(topicID, agentID string, isFriendTopic bool, friendDeviceID, threadID, promptText, seenMsgID string, attachments ...runtime.Attachment) bool {
-	// In a dedicated friend topic we cannot verify the predecessor's active threadId,
-	// so steer locally only and let waitForPredecessorSlots serialize after handover drains.
-	allowLocked := func(s *agentSlot) bool {
-		if isFriendTopic {
-			return threadID != "" && s.activeFriendThreadID == threadID && s.activeFriendDeviceID == friendDeviceID
-		}
-		if s.activeFriendThreadID == "" {
-			return true
-		}
-		return threadID != "" && s.activeFriendThreadID == threadID && s.activeFriendDeviceID == friendDeviceID
+	thread := messageThread(msg)
+	// Only friend replies to a shared work topic may steer a predecessor. A dedicated
+	// friend topic must also match an already bound local thread.
+	if ok, _ := e.steerActive(steerRequest{
+		topicID: msg.TopicID, agentID: agentID, text: prompt, seenMsgID: msg.ID,
+		attachments: toRuntimeAttachments(msg.Attachments), publicOnly: true, splitSegment: true,
+		localOnly: dedicatedFriend || thread.kind != FriendEventType,
+		thread:    thread, requireThread: dedicatedFriend,
+	}); !ok {
+		_ = e.enqueue(queuedTask{topicID: msg.TopicID, agentID: agentID, trigger: msg, hopDepth: msg.HopDepth, routingNote: routingNote})
 	}
-	ok, _ := e.steerActive(steerRequest{
-		topicID:      topicID,
-		agentID:      agentID,
-		text:         promptText,
-		seenMsgID:    seenMsgID,
-		attachments:  attachments,
-		publicOnly:   true,
-		splitSegment: true,
-		localOnly:    isFriendTopic,
-		allowSlot:    allowLocked,
-	})
-	return ok
 }
 
 func agentDisplayNameByID(agents []store.Agent, id string) string {

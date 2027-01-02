@@ -20,33 +20,9 @@ const (
 	DeviceIDEnv       = "CLOWDER_DEVICE_ID"
 )
 
-func extractDeviceTriggerContext(msg store.Message) (deviceID, threadID string) {
-	if msg.SenderType != store.SenderEvent || msg.EventMeta == nil || msg.EventMeta.EventType != DeviceEventType {
-		return "", ""
-	}
-	deviceID = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(msg.EventMeta.SourceID), "device:"))
-	if !reSafeFriendID.MatchString(deviceID) {
-		return "", ""
-	}
-	tid, _, _, _, _ := parseFriendEventTopicKeyFull(msg.EventMeta.TopicKey)
-	tid = strings.TrimSpace(tid)
-	if !reSafeFriendID.MatchString(tid) {
-		return "", ""
-	}
-	return deviceID, tid
-}
-
-// ActiveDeviceTurnBinding returns the (deviceID, threadID) bound to an active turn woken
-// by an incoming same-sovereignty owned-device message.
+// ActiveDeviceTurnBinding returns the owned-device reply destination for this turn.
 func (e *Engine) ActiveDeviceTurnBinding(topicID, agentID string) (string, string) {
-	if topicID == "" || agentID == "" {
-		return "", ""
-	}
-	var devID, threadID string
-	e.withBusySlot(topicID, agentID, func(s *agentSlot) {
-		devID, threadID = s.activeDeviceID, s.activeDeviceThreadID
-	})
-	return devID, threadID
+	return e.activeThread(topicID, agentID, DeviceEventType)
 }
 
 // DeviceOutboundRecord records an outbound same-sovereignty dispatch to another of the user's computers.
@@ -225,12 +201,8 @@ func (e *Engine) DeliverDeviceIncoming(ctx context.Context, in DeviceIncomingDel
 				return FriendIncomingOutcome{}, cerr
 			}
 			e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: dmMsg})
-			steerPrompt := e.formatExternalEventPromptForLocale(dmMsg, loc)
-			if attBlock := formatAttachmentBlockForLocale(dmMsg.Attachments, loc); attBlock != "" {
-				steerPrompt += "\n\n" + attBlock
-			}
 			note := i18n.Pick(loc, fmt.Sprintf("收到本人设备回执 · %s", senderLabel), fmt.Sprintf("Reply from my device · %s", senderLabel))
-			e.steerOrEnqueueDeviceMessage(tp.ID, targetID, dmMsg, steerPrompt, note)
+			e.deliverThreadMessage(dmMsg, targetID, note, false, loc)
 			return FriendIncomingOutcome{
 				TopicID:       tp.ID,
 				AgentID:       targetID,
@@ -273,48 +245,14 @@ func (e *Engine) DeliverDeviceIncoming(ctx context.Context, in DeviceIncomingDel
 	if updatedTopic, gerr := e.store.GetTopic(ctx, devTopic.ID); gerr == nil {
 		e.publishTopicUpdated(updatedTopic)
 	}
-	steerPrompt := e.formatExternalEventPromptForLocale(msg, loc)
-	if attBlock := formatAttachmentBlockForLocale(msg.Attachments, loc); attBlock != "" {
-		steerPrompt += "\n\n" + attBlock
-	}
 	note := i18n.Pick(loc, fmt.Sprintf("收到本人设备派活 · %s", senderLabel), fmt.Sprintf("Task from my device · %s", senderLabel))
-	e.steerOrEnqueueDeviceMessage(devTopic.ID, targetID, msg, steerPrompt, note)
+	e.deliverThreadMessage(msg, targetID, note, false, loc)
 	return FriendIncomingOutcome{
 		TopicID:       devTopic.ID,
 		AgentID:       targetID,
 		TargetCatName: targetName,
 		MessageID:     msg.ID,
 	}, nil
-}
-
-func (e *Engine) steerOrEnqueueDeviceMessage(topicID, agentID string, msg store.Message, steerPrompt, routingNote string) {
-	incomingDevID, incomingThreadID := extractDeviceTriggerContext(msg)
-	rtAtts := toRuntimeAttachments(msg.Attachments)
-	allowLocked := func(s *agentSlot) bool {
-		if s.activeDeviceThreadID == "" {
-			return true
-		}
-		return incomingThreadID != "" && s.activeDeviceThreadID == incomingThreadID && s.activeDeviceID == incomingDevID
-	}
-	if ok, _ := e.steerActive(steerRequest{
-		topicID:      topicID,
-		agentID:      agentID,
-		text:         steerPrompt,
-		seenMsgID:    msg.ID,
-		attachments:  rtAtts,
-		publicOnly:   true,
-		splitSegment: true,
-		localOnly:    true,
-		allowSlot:    allowLocked,
-	}); ok {
-		return
-	}
-	_ = e.enqueue(queuedTask{
-		topicID:     topicID,
-		agentID:     agentID,
-		trigger:     msg,
-		routingNote: routingNote,
-	})
 }
 
 func formatDeviceMessagePrompt(m store.Message, deviceID, deviceName, fromCat, via, threadID string, isWorkReply bool, loc i18n.Locale) string {

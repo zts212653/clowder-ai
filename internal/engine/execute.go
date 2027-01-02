@@ -372,17 +372,14 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 		})
 	}
 	if store.IsFriendTopicExternalKey(tr.tp.ExternalKey) || store.IsFriendThreadTopicExternalKey(tr.tp.ExternalKey) {
-		if trigFriendID, trigThreadID := extractFriendTriggerContext(task.trigger); trigThreadID != "" {
-			filteredMsgs := make([]store.Message, 0, len(allMsgs))
-			for _, m := range allMsgs {
-				if m.Seq > task.trigger.Seq {
-					if mFriendID, mThreadID := extractFriendTriggerContext(m); mThreadID != "" && (mThreadID != trigThreadID || mFriendID != trigFriendID) {
-						continue
-					}
+		if trigger := messageThread(task.trigger); trigger.kind == FriendEventType && trigger.threadID != "" {
+			allMsgs = slices.DeleteFunc(allMsgs, func(m store.Message) bool {
+				if m.Seq <= task.trigger.Seq {
+					return false
 				}
-				filteredMsgs = append(filteredMsgs, m)
-			}
-			allMsgs = filteredMsgs
+				other := messageThread(m)
+				return other.kind == FriendEventType && other.threadID != "" && other != trigger
+			})
 		}
 	}
 	var seenIDs map[string]bool
@@ -547,19 +544,16 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 			tr.additionalDirs = append(tr.additionalDirs, dir)
 		}
 	}
-	if friendDeviceID, friendThreadID := extractFriendTriggerContext(task.trigger); friendDeviceID != "" && friendThreadID != "" {
+	if thread := messageThread(task.trigger); thread.threadID != "" {
 		if tr.runEnv == nil {
 			tr.runEnv = map[string]string{}
 		}
-		tr.runEnv[FriendDeviceIDEnv] = friendDeviceID
-		tr.runEnv[FriendThreadIDEnv] = friendThreadID
-	}
-	if ownedDeviceID, ownedThreadID := extractDeviceTriggerContext(task.trigger); ownedDeviceID != "" && ownedThreadID != "" {
-		if tr.runEnv == nil {
-			tr.runEnv = map[string]string{}
+		switch thread.kind {
+		case FriendEventType:
+			tr.runEnv[FriendDeviceIDEnv], tr.runEnv[FriendThreadIDEnv] = thread.deviceID, thread.threadID
+		case DeviceEventType:
+			tr.runEnv[DeviceIDEnv], tr.runEnv[DeviceThreadIDEnv] = thread.deviceID, thread.threadID
 		}
-		tr.runEnv[DeviceIDEnv] = ownedDeviceID
-		tr.runEnv[DeviceThreadIDEnv] = ownedThreadID
 	}
 	if visualDir, vErr := TopicVisualDir(dataPath, task.topicID); vErr == nil && visualDir != "" {
 		if mkErr := os.MkdirAll(visualDir, 0700); mkErr == nil {

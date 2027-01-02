@@ -39,10 +39,8 @@ func isLocalPublicUserMessage(tp store.Topic, msg store.Message) bool {
 	if tp.ExternalKey == store.CompanionTopicExternalKey {
 		return false
 	}
-	if fd, tid := extractFriendTriggerContext(msg); fd != "" || tid != "" {
-		return false
-	}
-	return true
+	thread := messageThread(msg)
+	return thread.kind != FriendEventType || thread.threadID == ""
 }
 
 func projectPathOfTopic(tp store.Topic) string {

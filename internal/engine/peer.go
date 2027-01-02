@@ -138,35 +138,6 @@ func FormatSilentDuration(now time.Time, startedAt time.Time, lastEventAt *time.
 	return fmt.Sprintf("已 %dh 无新输出", hrs)
 }
 
-func (e *Engine) snapshotActiveByTopic() map[string][]slotActivitySnapshot {
-	var byTopic map[string][]slotActivitySnapshot
-	e.forEachBusySlot(func(k slotKey, s *agentSlot) {
-		if byTopic == nil {
-			byTopic = map[string][]slotActivitySnapshot{}
-		}
-		var toolsCopy []string
-		if len(s.recentTools) > 0 {
-			toolsCopy = append([]string(nil), s.recentTools...)
-		}
-		byTopic[k.topicID] = append(byTopic[k.topicID], slotActivitySnapshot{
-			agentID:     k.agentID,
-			channel:     s.effectiveChannel(),
-			activity:    s.lastActivity,
-			recentTools: toolsCopy,
-			recentPaths: append([]string(nil), s.recentPaths...),
-			liveTail:    s.liveTail,
-			startedAt:   s.startedAt,
-			lastEventAt: s.lastEventAt,
-		})
-	})
-	for tid := range byTopic {
-		sort.Slice(byTopic[tid], func(i, j int) bool {
-			return byTopic[tid][i].agentID < byTopic[tid][j].agentID
-		})
-	}
-	return byTopic
-}
-
 func (e *Engine) materializeActiveAgents(snaps []slotActivitySnapshot, agentNames map[string]string, includeDetail bool) []ActiveAgentSnapshot {
 	if len(snaps) == 0 {
 		return nil
