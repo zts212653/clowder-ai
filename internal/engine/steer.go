@@ -503,6 +503,9 @@ func (e *Engine) runningLocked() map[string]*RunningTopic {
 		}
 		return out[id]
 	}
+	for k, t := range e.plannedRestart.pending {
+		topic(k.topicID).Members[k.agentID] = string(normalizeChannel(t.Channel))
+	}
 	for _, slot := range e.activeSlotsLocked() {
 		members := topic(slot.TopicID).Members
 		if members[slot.AgentID] != string(store.ChannelPublic) {
@@ -579,6 +582,7 @@ func (e *Engine) stopRunning(topicID, agentID string, keepQueue bool) error {
 			}
 			public = public || channel == string(store.ChannelPublic)
 			key := slotKey{id, member}
+			delete(e.plannedRestart.pending, key)
 			if s := e.slots[key]; s != nil {
 				e.interruptQueueLocked(s)
 				if s.active != nil {

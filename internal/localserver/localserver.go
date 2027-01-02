@@ -222,11 +222,6 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		return nil, fmt.Errorf("open store: %w", err)
 	}
 
-	var plannedManifest *engine.PlannedRestartManifest
-	if taken == nil {
-		_, plannedManifest = recoverStoreOnStart(ctx, st, nil)
-	}
-
 	reg, pluginMgr, err := bootstrapRuntimeAndAgents(ctx, st, absData, opts.SeedCwdProject, taken != nil)
 	if err != nil {
 		releaseLockOnErr()
@@ -265,7 +260,7 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 	}
 	inst := newStartInstance(actualAddr, baseURL, absData, ver, pid, opts.ManagedByDesktop, dirLock, ln, st, eng, srv, httpSrv, nil, logCloser, opts.Handover, taken)
 	inst.startedAt = startedAt
-	if err := launchStartInstance(ctx, inst, taken, plannedManifest); err != nil {
+	if err := launchStartInstance(ctx, inst, taken); err != nil {
 		return nil, err
 	}
 	return inst, nil
@@ -308,7 +303,7 @@ func tryTakeHandover(opts Options, absData, ver string) *handoff.Taken {
 	return taken
 }
 
-func recoverStoreOnStart(ctx context.Context, st *store.Store, taken *handoff.Taken) ([]handoff.ActiveSlot, *engine.PlannedRestartManifest) {
+func recoverStoreOnStart(ctx context.Context, st *store.Store, taken *handoff.Taken) ([]handoff.ActiveSlot, []string) {
 	var keepTopicIDs, keepMsgIDs []string
 	var allTakenSlots []handoff.ActiveSlot
 	if taken != nil {
@@ -326,22 +321,14 @@ func recoverStoreOnStart(ctx context.Context, st *store.Store, taken *handoff.Ta
 			}
 		}
 	}
-	if n, err := st.MarkInterruptedStreamingMessagesExcept(ctx, keepTopicIDs, keepMsgIDs); err != nil {
+	n, interrupted, err := st.MarkInterruptedStreamingMessagesExcept(ctx, keepTopicIDs, keepMsgIDs)
+	if err != nil {
 		log.Printf("warn: mark interrupted messages: %v", err)
 	} else if n > 0 {
 		log.Printf("recovered %d interrupted streaming message(s) from previous run", n)
 	}
 
-	// Atomically read and clear any one-shot planned-restart handover manifest.
-	// Expired manifests are discarded; crashes/kills/manual stops never write one.
-	if taken == nil {
-		if m, ok, mErr := engine.ConsumePlannedRestartManifest(ctx, st); mErr != nil {
-			log.Printf("warn: consume planned restart manifest: %v", mErr)
-		} else if ok {
-			return allTakenSlots, &m
-		}
-	}
-	return allTakenSlots, nil
+	return allTakenSlots, interrupted
 }
 
 var detectReadyAdaptersFn = runtime.DetectReadyAdapters
@@ -509,7 +496,9 @@ func newStartInstance(
 	return inst
 }
 
-func launchStartInstance(ctx context.Context, inst *Instance, taken *handoff.Taken, plannedManifest *engine.PlannedRestartManifest) error {
+func launchStartInstance(ctx context.Context, inst *Instance, taken *handoff.Taken) error {
+	var plannedManifest *engine.PlannedRestartManifest
+	var interrupted []string
 	serveHTTP := func() {
 		go func() {
 			log.Printf("Clowder AI %s listening on %s (db: %s)", inst.version, inst.url, inst.dataPath)
@@ -548,6 +537,13 @@ func launchStartInstance(ctx context.Context, inst *Instance, taken *handoff.Tak
 		log.Printf("hot handover complete: took over %s from pid %d (%d draining slot(s))",
 			inst.addr, taken.Meta.PID, len(allTakenSlots))
 	} else {
+		_, interrupted = recoverStoreOnStart(ctx, inst.st, nil)
+		if m, ok, err := engine.ConsumePlannedRestartManifest(ctx, inst.st); err != nil {
+			log.Printf("warn: consume planned restart manifest: %v", err)
+		} else if ok {
+			plannedManifest = &m
+			inst.eng.RegisterRestartTurns(m.Turns)
+		}
 		if plannedManifest == nil {
 			if pausedIDs := inst.eng.PausePendingQueuesOnStartup(ctx); len(pausedIDs) > 0 {
 				log.Printf("paused leftover pending queue(s) on %d topic(s) after restart", len(pausedIDs))
@@ -559,10 +555,8 @@ func launchStartInstance(ctx context.Context, inst *Instance, taken *handoff.Tak
 			inst.eng.ResumePersistedQueues(ctx)
 		}
 	}
-
 	inst.srv.StartScheduler()
-
-	endlessTopicIDs := inst.eng.RecoverStartupTopics(context.Background(), plannedManifest)
+	endlessTopicIDs := inst.eng.RecoverStartupTopics(context.Background(), plannedManifest, interrupted...)
 	if len(endlessTopicIDs) > 0 {
 		log.Printf("resumed %d endless topic(s) from previous run", len(endlessTopicIDs))
 	}
@@ -700,7 +694,9 @@ func (inst *Instance) CloseForPlannedRestart(ctx context.Context, reason string)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_, _ = inst.PreparePlannedRestart(ctx, reason)
+	if _, err := inst.PreparePlannedRestart(ctx, reason); err != nil {
+		return err
+	}
 	return inst.Close(ctx)
 }
 

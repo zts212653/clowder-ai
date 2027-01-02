@@ -660,7 +660,12 @@ func (u *desktopUpdater) tryRestartNow(install *updater.DesktopInstall, tag stri
 	restartReason := "desktop update " + tag
 	prepCtx, prepCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	if err := u.preparePlannedRestart(prepCtx, backendURL, restartReason); err != nil {
-		log.Printf("warn: prepare planned restart before desktop relaunch: %v", err)
+		prepCancel()
+		u.updateStatus(func(st *updater.UpdateStatus) {
+			st.State = updater.UpdateStateError
+			st.Error = dt("续跑清单保存失败，已取消重启。", "Could not save active turns. Restart cancelled. ") + err.Error()
+		})
+		return
 	}
 	prepCancel()
 

@@ -47,7 +47,7 @@ func (e *Engine) activePublicStreamingMessageID(topicID string) string {
 func (e *Engine) isShuttingDownOrPlannedRestart() bool {
 	e.mu.Lock()
 	expired := e.expirePlannedRestartLocked(time.Now().UTC())
-	active := e.handover.shuttingDown || e.plannedRestart.active
+	active := e.handover.shuttingDown || e.plannedRestart.active != nil
 	e.mu.Unlock()
 	if expired {
 		e.deleteExpiredPlannedRestartSetting()
@@ -325,20 +325,9 @@ func (e *Engine) postUnclaimedReturn(ctx context.Context, target store.Topic, se
 	if tp.Archived {
 		return tp, store.ErrNotFound
 	}
-	msg, err := e.store.CreateMessage(ctx, store.Message{
-		TopicID:     tp.ID,
-		Channel:     store.ChannelPublic,
-		SenderType:  store.SenderSystem,
-		SenderName:  senderName,
-		Content:     content,
-		EventMeta:   subtopicReturnEventMeta(e.activePublicStreamingMessageID(tp.ID)),
-		RoutingNote: note,
-		Status:      store.StatusComplete,
-	})
-	if err != nil {
+	if _, err = e.writeReturnReceipt(ctx, tp, senderName, content, note); err != nil {
 		return tp, err
 	}
-	e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: msg})
 	status := store.TopicNeedsReply
 	if len(e.ActivePublicAgents(tp.ID)) > 0 {
 		status = store.TopicWorking
@@ -526,4 +515,84 @@ func formatSpawnReturnErrorContent(subtopicID, subtopicTitle string, errMsg stor
 		return fmt.Sprintf("子话题 %s 执行异常中断（%s）：\n\n%s", link, speaker, detail)
 	}
 	return fmt.Sprintf("子话题 %s 执行异常中断：\n\n%s", link, detail)
+}
+
+func (e *Engine) writeReturnReceipt(ctx context.Context, tp store.Topic, senderName, content, note string) (string, error) {
+	msg, err := e.store.CreateMessage(ctx, store.Message{
+		TopicID:     tp.ID,
+		Channel:     store.ChannelPublic,
+		SenderType:  store.SenderSystem,
+		SenderName:  senderName,
+		Content:     content,
+		EventMeta:   subtopicReturnEventMeta(e.activePublicStreamingMessageID(tp.ID)),
+		RoutingNote: note,
+		Status:      store.StatusComplete,
+	})
+	if err != nil {
+		return "", err
+	}
+	e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: msg})
+
+	return msg.ID, nil
+}
+
+func (e *Engine) reportStartupInterruptedSubtopics(ctx context.Context, m *PlannedRestartManifest, ids []string) {
+	planned := map[string]bool{}
+	if m != nil {
+		for _, turn := range m.Turns {
+			if turn.Channel != store.ChannelDM {
+				planned[turn.TopicID] = true
+			}
+		}
+	}
+	groups := map[slotKey][]store.Topic{}
+	for _, id := range ids {
+		if planned[id] {
+			continue
+		}
+		tp, err := e.store.GetTopic(ctx, id)
+		if err != nil || !tp.IsSubtopic || tp.Status != store.TopicError || tp.EndlessMode || tp.FreshLoopMode || (tp.ReturnTopicID != "" && !e.canConsumeSpawnReturn(ctx, tp, "")) {
+			continue
+		}
+		target, agent, err := e.resolveSubtopicEscalationTarget(ctx, tp)
+		if err != nil || target.ID == id || target.Archived {
+			continue
+		}
+		key := slotKey{target.ID, agent}
+		groups[key] = append(groups[key], tp)
+	}
+	loc := e.resolvedLocale(ctx)
+	note := i18n.Pick(loc, "子话题在重启时中断，请判断哪些需要继续。", "Subtopics interrupted by restart. Decide which to resume.")
+	for key, children := range groups {
+		tp, err := e.store.GetTopic(ctx, key.topicID)
+		if err != nil {
+			continue
+		}
+		var links []string
+		for _, child := range children {
+			links = append(links, fmt.Sprintf("- [%s](clowder://topic/%s)", escapeMarkdownLinkLabel(child.Title), child.ID))
+		}
+		content := note + "\n" + strings.Join(links, "\n")
+		paused, qErr := e.store.IsTopicQueuePaused(ctx, tp.ID)
+		if qErr != nil || paused || tp.Status == store.TopicError || tp.Status == store.TopicNeedsReply || tp.EndlessMode || tp.FreshLoopMode || planned[tp.ID] {
+			var id string
+			id, err = e.writeReturnReceipt(ctx, tp, i18n.Pick(loc, "子话题回传", "Subtopic Return"), content, note)
+			if m != nil && err == nil {
+				m.startupReceipts = append(m.startupReceipts, id)
+			}
+		} else {
+			_, err = e.deliverSpawnReturn(ctx, tp.ID, key.agentID, content, note, note, false)
+		}
+		if err != nil {
+			applog.Warn("engine", "subtopic.restart_return_failed", "err", err)
+			continue
+		}
+		for _, child := range children {
+			if child.ReturnTopicID != "" {
+				if _, _, _, err := e.store.ConsumeTopicReturnHook(ctx, child.ID); err != nil {
+					applog.Warn("engine", "subtopic.consume_failed", "err", err)
+				}
+			}
+		}
+	}
 }

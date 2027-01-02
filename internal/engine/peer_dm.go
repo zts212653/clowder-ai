@@ -255,6 +255,28 @@ func (e *Engine) isAgentInActiveDMTurn(topicID, agentID string) bool {
 }
 
 func (e *Engine) resumePlannedDM(ctx context.Context, turn PlannedRestartTurn, src *store.Message, name string, created map[string]bool) bool {
+	// A second exit may precede creation of the private reply. Reuse only a
+	// trigger addressed to this exact slot, preserving one-way reply semantics.
+	if src == nil && turn.InterruptedMessageID == "" && turn.TriggerMessageID != "" {
+		msg, err := e.store.GetMessage(ctx, turn.TriggerMessageID)
+		if err != nil || msg.TopicID != turn.TopicID || msg.Channel != store.ChannelDM || msg.RecipientAgentID != turn.AgentID || msg.Status != store.StatusComplete {
+			return false
+		}
+		task := queuedTask{topicID: turn.TopicID, agentID: turn.AgentID, trigger: msg, replyChannel: store.ChannelDM, hopDepth: turn.HopDepth, restartTurn: true}
+		if msg.SenderType == store.SenderSystem && msg.TriggerMessageID != "" {
+			original, err := e.store.GetMessage(ctx, msg.TriggerMessageID)
+			if err != nil || original.TopicID != turn.TopicID || original.Channel != store.ChannelDM || original.AgentID != turn.AgentID || original.Status != store.StatusInterrupted {
+				return false
+			}
+			task.replyToAgentID, task.resumedSourceMsgID = original.RecipientAgentID, original.ID
+		} else if msg.SenderType == store.SenderAgent && turn.HopDepth == 0 {
+			task.replyToAgentID = msg.AgentID
+		}
+		if task.replyToAgentID != "" {
+			task.replyToTopicID, task.replyToTopicTitle = msg.PeerTopicID, msg.PeerTopicTitle
+		}
+		return e.enqueue(task) == nil
+	}
 	if src == nil || src.Status != store.StatusInterrupted || src.Channel != store.ChannelDM || src.AgentID != turn.AgentID {
 		return false
 	}
@@ -278,7 +300,7 @@ func (e *Engine) resumePlannedDM(ctx context.Context, turn PlannedRestartTurn, s
 	// A one-way reply deliberately has no recipient. Do not wake its sender again.
 	if err := e.enqueue(queuedTask{
 		topicID: turn.TopicID, agentID: turn.AgentID, trigger: msg,
-		replyChannel: store.ChannelDM, replyToAgentID: src.RecipientAgentID,
+		restartTurn: true, replyChannel: store.ChannelDM, replyToAgentID: src.RecipientAgentID,
 		replyToTopicID: src.PeerTopicID, replyToTopicTitle: src.PeerTopicTitle,
 		routingNote: msg.RoutingNote, hopDepth: turn.HopDepth, resumedSourceMsgID: src.ID,
 	}); err != nil {

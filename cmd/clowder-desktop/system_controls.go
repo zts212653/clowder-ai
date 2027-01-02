@@ -480,7 +480,7 @@ func (c *desktopSystemController) executeManagedColdRestart(backendURL, reason s
 	c.StopIdleWatcher()
 	if strings.TrimSpace(backendURL) != "" {
 		if err := prepareDesktopRestart(backendURL, reason); err != nil {
-			log.Printf("warn: prepare planned restart before manual restart: %v", err)
+			return fmt.Errorf("prepare planned restart: %w", err)
 		}
 	}
 	if err := c.scheduleSelfRelaunch(1 * time.Second); err != nil {

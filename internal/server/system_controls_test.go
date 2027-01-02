@@ -200,6 +200,13 @@ func TestLocalClearPlannedRestartEndpointAndColdRestartFailureRollback(t *testin
 		return err
 	})
 	srv.SetColdRestartHandler(func(context.Context, string) error { return errors.New("simulated cold restart failure") })
+	srv.SetPlannedRestartHandler(func(context.Context, PlannedRestartRequest) (PlannedRestartResult, error) {
+		return PlannedRestartResult{}, errors.New("save failed")
+	})
+	if rec := doReq(t, h, http.MethodPost, "/api/v1/system/restart", `{"mode":"now"}`, withLocal); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("save failure code=%d", rec.Code)
+	}
+	srv.SetPlannedRestartHandler(nil)
 	if rec := doReq(t, h, http.MethodPost, "/api/v1/system/restart", `{"mode":"now","reason":"fail test"}`, withLocal); rec.Code != http.StatusAccepted {
 		t.Fatalf("POST system/restart code=%d body=%s", rec.Code, rec.Body.String())
 	}

@@ -267,7 +267,10 @@ func (e *Engine) startLoopTopic(ctx context.Context, topicID string, freshLoop b
 
 // RecoverStartupTopics gives interrupted parallel work priority over a fresh
 // coordinator round. Ordinary turns still defer to a successfully started lead.
-func (e *Engine) RecoverStartupTopics(ctx context.Context, manifest *PlannedRestartManifest) []string {
+func (e *Engine) RecoverStartupTopics(ctx context.Context, manifest *PlannedRestartManifest, interrupted ...string) []string {
+	if len(interrupted) > 0 {
+		e.reportStartupInterruptedSubtopics(ctx, manifest, interrupted)
+	}
 	parallel := map[string]bool{}
 	if manifest != nil {
 		for _, turn := range manifest.Turns {

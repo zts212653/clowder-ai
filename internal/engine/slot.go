@@ -44,6 +44,7 @@ type queuedTask struct {
 	endlessEpoch        uint64
 	endlessTimerID      uint64
 	resumedSourceMsgID  string
+	restartTurn         bool
 	done                chan store.MessageStatus
 }
 
@@ -521,7 +522,8 @@ func (e *Engine) enqueue(task queuedTask) error {
 		e.mu.Unlock()
 		return errors.New("engine is shutting down")
 	}
-	if task.requireStopEpoch && task.stopEpoch != e.slotCoord.topicStopEpoch[task.topicID] {
+	_, pending := e.plannedRestart.pending[key]
+	if task.restartTurn && !pending || task.requireStopEpoch && task.stopEpoch != e.slotCoord.topicStopEpoch[task.topicID] {
 		e.mu.Unlock()
 		return context.Canceled
 	}

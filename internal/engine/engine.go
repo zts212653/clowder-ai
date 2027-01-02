@@ -144,8 +144,8 @@ type engineHandoverState struct {
 type enginePlannedRestartState struct {
 	ioMu            sync.Mutex
 	turns           []PlannedRestartTurn // guarded by ioMu
-	active          bool
-	reason          string
+	pending         map[slotKey]PlannedRestartTurn
+	active          chan struct{} // closed on rollback or expiry
 	expiresAt       time.Time
 	setShuttingDown bool
 	ttl             time.Duration
@@ -516,7 +516,7 @@ func (e *Engine) cancelAllWithReason(planned bool, _ string) {
 	var msgReason string
 	e.mu.Lock()
 	expired := e.expirePlannedRestartLocked(now)
-	isPlanned := planned || e.plannedRestart.active
+	isPlanned := planned || e.plannedRestart.active != nil
 	e.mu.Unlock()
 	if expired {
 		e.deleteExpiredPlannedRestartSetting()
@@ -536,9 +536,11 @@ func (e *Engine) cancelAllWithReason(planned bool, _ string) {
 		e.plannedRestart.setShuttingDown = false
 	}
 	if planned {
-		e.plannedRestart.active = true
+		if e.plannedRestart.active == nil {
+			e.plannedRestart.active = make(chan struct{})
+		}
 		if e.plannedRestart.expiresAt.IsZero() {
-			e.plannedRestart.expiresAt = now.Add(e.plannedRestartTTLLocked())
+			e.plannedRestart.expiresAt = now.Add(e.plannedRestart.ttl)
 		}
 	}
 	for _, s := range e.slots {

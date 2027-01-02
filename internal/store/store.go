@@ -235,62 +235,60 @@ const (
 // Scheduled runs settle quietly to `idle` without surfacing Inbox errors; regular topics
 // transition to `error` with a factual interruption note.
 func (s *Store) MarkInterruptedStreamingMessages(ctx context.Context) (int64, error) {
-	return s.MarkInterruptedStreamingMessagesExcept(ctx, nil, nil)
+	n, _, err := s.MarkInterruptedStreamingMessagesExcept(ctx, nil, nil)
+	return n, err
 }
 
 // MarkInterruptedStreamingMessagesExcept resets dangling streaming messages and stuck
 // `working` topics while sparing messages/topics still actively draining in a predecessor
 // instance during hot handover.
-func (s *Store) MarkInterruptedStreamingMessagesExcept(ctx context.Context, keepTopicIDs, keepMessageIDs []string) (int64, error) {
+func (s *Store) MarkInterruptedStreamingMessagesExcept(ctx context.Context, keepTopicIDs, keepMessageIDs []string) (int64, []string, error) {
 	nowStr := formatSortableTimestamp(s.nowUTC())
-	var (
-		res sql.Result
-		err error
-	)
-	if len(keepMessageIDs) == 0 && len(keepTopicIDs) == 0 {
-		res, err = s.db.ExecContext(ctx,
-			`UPDATE messages SET status = ?, updated_at = ? WHERE status = ?`,
-			string(StatusInterrupted), nowStr, string(StatusStreaming),
-		)
-	} else {
-		var conds []string
-		args := []any{string(StatusInterrupted), nowStr, string(StatusStreaming)}
-		if len(keepMessageIDs) > 0 {
-			conds = append(conds, fmt.Sprintf("id NOT IN (%s)", placeholders(len(keepMessageIDs))))
-			for _, id := range keepMessageIDs {
-				args = append(args, id)
-			}
+	exclude := func(column string, ids []string, args *[]any) string {
+		if len(ids) == 0 {
+			return ""
 		}
-		if len(keepTopicIDs) > 0 {
-			conds = append(conds, fmt.Sprintf("topic_id NOT IN (%s)", placeholders(len(keepTopicIDs))))
-			for _, id := range keepTopicIDs {
-				args = append(args, id)
-			}
+		for _, id := range ids {
+			*args = append(*args, id)
 		}
-		query := `UPDATE messages SET status = ?, updated_at = ? WHERE status = ? AND ` + strings.Join(conds, " AND ")
-		res, err = s.db.ExecContext(ctx, query, args...)
+		return fmt.Sprintf(" AND %s NOT IN (%s)", column, placeholders(len(ids)))
 	}
+	args := []any{StatusInterrupted, nowStr, StatusStreaming}
+	query := `UPDATE messages SET status = ?, updated_at = ? WHERE status = ?` + exclude("id", keepMessageIDs, &args) + exclude("topic_id", keepTopicIDs, &args)
+	res, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 
 	topicUpdateSQL := `UPDATE topics
 		SET status = CASE WHEN ` + scheduledTopicLatestTriggerExprSQL + ` THEN ? ELSE ? END,
 		    status_note = CASE WHEN ` + scheduledTopicLatestTriggerExprSQL + ` THEN '' ELSE ? END
 		WHERE status = ?`
-	if len(keepTopicIDs) == 0 {
-		_, _ = s.db.ExecContext(ctx, topicUpdateSQL,
-			string(TopicIdle), string(TopicError), interruptedTopicStatusNote, string(TopicWorking),
-		)
-	} else {
-		args := []any{string(TopicIdle), string(TopicError), interruptedTopicStatusNote, string(TopicWorking)}
-		for _, id := range keepTopicIDs {
-			args = append(args, id)
-		}
-		query := fmt.Sprintf(topicUpdateSQL+` AND id NOT IN (%s)`, placeholders(len(keepTopicIDs)))
-		_, _ = s.db.ExecContext(ctx, query, args...)
+	args = []any{TopicIdle, TopicError, interruptedTopicStatusNote, TopicWorking}
+	topicUpdateSQL += exclude("id", keepTopicIDs, &args)
+	rows, err := s.db.QueryContext(ctx, topicUpdateSQL+` RETURNING id, status='error' AND source_topic_id!='' AND archived_at='' AND
+        ((SELECT channel FROM messages WHERE topic_id=topics.id ORDER BY seq DESC LIMIT 1) IS NOT 'dm'
+         OR EXISTS(SELECT 1 FROM messages WHERE topic_id=topics.id AND channel!='dm' AND status='interrupted' AND updated_at=?))`, append(args, nowStr)...)
+	if err != nil {
+		return 0, nil, err
 	}
-	return res.RowsAffected()
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		var public bool
+		if err := rows.Scan(&id, &public); err != nil {
+			return 0, nil, err
+		}
+		if public {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+	n, err := res.RowsAffected()
+	return n, ids, err
 }
 
 // MarkSpecificStreamingMessagesInterrupted cleans up only the specific streaming messages

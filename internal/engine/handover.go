@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
@@ -208,6 +209,9 @@ func (e *Engine) PauseForReset() ([]string, func()) {
 
 func (e *Engine) activeTopicIDsLocked() []string {
 	seen := map[string]struct{}{}
+	for k := range e.plannedRestart.pending {
+		seen[k.topicID] = struct{}{}
+	}
 	for k, s := range e.slots {
 		if s != nil && s.busy {
 			seen[k.topicID] = struct{}{}
@@ -418,4 +422,42 @@ func (e *Engine) getOnDelegate() func(topicID, speakerID, replyMsgID, returnToAg
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.handover.onDelegate
+}
+
+// Serialize a single dispatch with the next snapshot. Never hold ioMu during
+// staggering or while waiting for a cancelled relaunch to release its manifest.
+func (e *Engine) lockRestartDispatch(ctx context.Context, shutdown <-chan struct{}) bool {
+	for {
+		e.plannedRestart.ioMu.Lock()
+		e.mu.Lock()
+		active, expires := e.plannedRestart.active, e.plannedRestart.expiresAt
+		e.mu.Unlock()
+		if active == nil {
+			return true
+		}
+		e.plannedRestart.ioMu.Unlock()
+		select {
+		case <-shutdown:
+			return false
+		case <-ctx.Done():
+			return false
+		case <-active:
+		case <-time.After(time.Until(expires)):
+			e.isPlannedRestartActive()
+		}
+	}
+}
+
+// RegisterRestartTurns makes pending turns visible before the HTTP server
+// accepts a second shutdown or a manual stop.
+func (e *Engine) RegisterRestartTurns(turns []PlannedRestartTurn) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.plannedRestart.pending != nil {
+		return
+	}
+	e.plannedRestart.pending = make(map[slotKey]PlannedRestartTurn, len(turns))
+	for _, turn := range turns {
+		e.plannedRestart.pending[slotKey{turn.TopicID, turn.AgentID}] = turn
+	}
 }

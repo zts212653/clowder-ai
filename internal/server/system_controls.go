@@ -228,10 +228,16 @@ func (s *Server) handleSystemRestart(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	var prepErr error
 	if plannedFn != nil {
-		_, _ = plannedFn(r.Context(), PlannedRestartRequest{Reason: reason})
+		_, prepErr = plannedFn(r.Context(), PlannedRestartRequest{Reason: reason})
 	} else if s.engine != nil {
-		_, _ = s.engine.PreparePlannedRestart(r.Context(), reason)
+		_, prepErr = s.engine.PreparePlannedRestart(r.Context(), reason)
+	}
+	if prepErr != nil {
+		s.lifecycle.restartInFlight.Store(false)
+		writeErr(w, http.StatusInternalServerError, prepErr)
+		return
 	}
 	go func() {
 		time.Sleep(systemRestartDispatchDelay)
