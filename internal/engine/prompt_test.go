@@ -345,20 +345,19 @@ func TestBuildSystemPromptHostEnvironmentAndCLIOverview(t *testing.T) {
 
 func TestBuildSystemPromptFeedbackTargetOverride(t *testing.T) {
 	t.Parallel()
-	// Mutates process-wide feedback target override; must not run in parallel with prompt tests.
-	t.Cleanup(func() { SetFeedbackTargetOverride(nil) })
 
 	self := store.Agent{ID: "antigravity", Name: "斑斑", DisplayName: "斑斑", Adapter: "antigravity"}
 	topic := store.Topic{ID: "topic-fb", Title: "内网反馈测试"}
-
-	SetFeedbackTargetOverride(&FeedbackTarget{
+	eng := &Engine{}
+	eng.SetFeedbackTargetOverride(&FeedbackTarget{
 		Provider:          "GitForge",
 		Repo:              "org/clowder-ai",
 		RepoURL:           "https://git.example.com/org/clowder-ai",
 		IssuesURL:         "https://git.example.com/org/clowder-ai/issues",
 		PromptCommandHint: "forge-cli issue create -p org/clowder-ai",
 	})
-	zh := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, TopicLineageContext{}, "windows", i18n.LocaleZhCN)
+	lineage := TopicLineageContext{FeedbackTarget: eng.FeedbackTargetOverride()}
+	zh := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, lineage, "windows", i18n.LocaleZhCN)
 	for _, want := range []string{
 		"官方仓库与反馈（GitForge）",
 		"https://git.example.com/org/clowder-ai",
@@ -372,7 +371,7 @@ func TestBuildSystemPromptFeedbackTargetOverride(t *testing.T) {
 		t.Errorf("zh prompt should route custom feedback through feedback.draft instead of direct CLI command:\n%s", zh)
 	}
 
-	en := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, TopicLineageContext{}, "darwin", i18n.LocaleEn)
+	en := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, lineage, "darwin", i18n.LocaleEn)
 	if !strings.Contains(en, "Official repo & feedback (GitForge)") || strings.Contains(en, "forge-cli issue create") {
 		t.Errorf("en prompt should route overridden feedback target through feedback.draft:\n%s", en)
 	}
@@ -380,8 +379,8 @@ func TestBuildSystemPromptFeedbackTargetOverride(t *testing.T) {
 		t.Errorf("en prompt missing feedback.draft rule:\n%s", en)
 	}
 
-	SetFeedbackTargetOverride(nil)
-	restored := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, TopicLineageContext{}, "darwin", i18n.LocaleZhCN)
+	eng.SetFeedbackTargetOverride(nil)
+	restored := buildSystemPromptForOSLocale(self, topic, []store.Agent{self}, true, TopicLineageContext{FeedbackTarget: eng.FeedbackTargetOverride()}, "darwin", i18n.LocaleZhCN)
 	if !strings.Contains(restored, "clowder approve propose --action feedback.draft") || strings.Contains(restored, "gh issue create") {
 		t.Errorf("expected default feedback.draft hint restored without gh bypass:\n%s", restored)
 	}

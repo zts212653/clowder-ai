@@ -497,7 +497,6 @@ func TestResolveCLIBinaryPreferredDirs(t *testing.T) {
 }
 
 func TestClaudeStreamParserRateLimitObserver(t *testing.T) {
-	t.Parallel()
 	var seen []ClaudeRateLimitInfo
 	SetClaudeRateLimitObserver(func(context.Context) func(ClaudeRateLimitInfo) {
 		return func(info ClaudeRateLimitInfo) {

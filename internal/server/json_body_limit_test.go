@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -410,8 +411,17 @@ func TestJSONBodyLimitReturns413AcrossWriteEndpoints(t *testing.T) {
 }
 
 func TestHTTPLogMiddlewareLogsWarnOn413(t *testing.T) {
-	var buf bytes.Buffer
-	restore := applog.SetOutputForTest(&buf)
+	t.Parallel()
+	var (
+		mu  sync.Mutex
+		buf strings.Builder
+	)
+	restore := applog.AddOutputTapForTest(func(line string) {
+		mu.Lock()
+		buf.WriteString(line)
+		buf.WriteByte('\n')
+		mu.Unlock()
+	})
 	defer restore()
 
 	mux := http.NewServeMux()
@@ -437,7 +447,9 @@ func TestHTTPLogMiddlewareLogsWarnOn413(t *testing.T) {
 	if got := oversized.bytesRead.Load(); got > defaultJSONBodyLimitBytes+64*1024 {
 		t.Fatalf("expected reader stopped near limit, read %d bytes", got)
 	}
+	mu.Lock()
 	logged := buf.String()
+	mu.Unlock()
 	if !strings.Contains(logged, "WRN [http] request.too_large method=PATCH path=/api/v1/companion/config status=413") {
 		t.Fatalf("expected 413 warn log, got: %s", logged)
 	}
