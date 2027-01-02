@@ -67,7 +67,16 @@ func (t *browserTab) execute(ctx context.Context, r browserRequest, created bool
 	if len(e.Dialog()) > 0 {
 		return nil
 	}
-	if snapshot && out["fullSnapshot"] == nil && r.Tool != "browser_wait" {
+	navigation := r.Tool == "browser_navigate" || r.Tool == "browser_tabs" && a.Action == "new"
+	var navMs int64
+	if navigation {
+		start := time.Now()
+		if err = t.ready(ctx); err != nil {
+			return err
+		}
+		navMs = time.Since(start).Milliseconds()
+	}
+	if navigation || snapshot && out["fullSnapshot"] == nil && r.Tool != "browser_wait" {
 		observe, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 		change, err := e.Evaluate(observe, "", mcpbrowser.SettleScript())
 		cancel()
@@ -82,7 +91,7 @@ func (t *browserTab) execute(ctx context.Context, r browserRequest, created bool
 	if err = t.ready(ctx); err != nil {
 		return err
 	}
-	out["navMs"] = time.Since(ready).Milliseconds()
+	out["navMs"] = navMs + time.Since(ready).Milliseconds()
 	if t.reset.Swap(false) {
 		e.ResetRefs()
 	}

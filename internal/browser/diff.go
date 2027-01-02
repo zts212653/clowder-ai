@@ -1,6 +1,22 @@
 package browser
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
+)
+
+func (parsed *extToolResult) logStep(tool, original string) {
+	textChars := utf8.RuneCountInString(parsed.Text)
+	rawChars := utf8.RuneCountInString(original) + textChars
+	truncated := strings.Contains(original, "... (truncated")
+	var timing [3]int64
+	copy(timing[:], parsed.Timing)
+	parsed.Timing, parsed.Mode, parsed.Scoped = nil, "", false
+	applog.Info("browser", "step", "tool", tool, "tab", parsed.TabID, "ready_ms", timing[0], "action_ms", timing[1], "tree_ms", timing[2],
+		"raw_chars", rawChars, "sent_chars", utf8.RuneCountInString(parsed.Snapshot)+textChars, "truncated", truncated)
+}
 
 type snapshotBaseline struct{ mode, text string }
 

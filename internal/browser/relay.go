@@ -14,7 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/meow-club/clowder-ai-air/internal/applog"
@@ -673,8 +672,7 @@ func (r *Relay) postProcessResult(ctx context.Context, ec *extConn, sessionID st
 	if json.Unmarshal(raw, &parsed) != nil {
 		return raw
 	}
-	rawChars := utf8.RuneCountInString(parsed.Snapshot) + utf8.RuneCountInString(parsed.Text)
-	truncated := strings.Contains(parsed.Snapshot, "... (truncated")
+	original := parsed.Snapshot
 	evictions := map[*extConn][]int{}
 	r.mu.Lock()
 	if ec.retired {
@@ -753,11 +751,7 @@ func (r *Relay) postProcessResult(ctx context.Context, ec *extConn, sessionID st
 		}()
 	}
 
-	var timing [3]int64
-	copy(timing[:], parsed.Timing)
-	parsed.Timing, parsed.Mode, parsed.Scoped = nil, "", false
-	applog.Info("browser", "step", "tool", tool, "tab", parsed.TabID, "ready_ms", timing[0], "action_ms", timing[1], "tree_ms", timing[2],
-		"raw_chars", rawChars, "sent_chars", utf8.RuneCountInString(parsed.Snapshot)+utf8.RuneCountInString(parsed.Text), "truncated", truncated)
+	parsed.logStep(tool, original)
 	out, err := json.Marshal(parsed)
 	if err != nil {
 		return raw

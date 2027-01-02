@@ -55,7 +55,7 @@ func TestEmbeddedLive(t *testing.T) {
 		}
 		if r.URL.Path == "/large" {
 			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprint(w, `<img src="/slow.png"><button onclick="setTimeout(()=>document.querySelector('dialog').show(),400)">Show</button><input aria-label="Search"><table>`, strings.Repeat("<tr><td>"+strings.Repeat("x", 100)+"</td></tr>", 820), `</table><dialog aria-label="Details"><button>Apply</button></dialog>`)
+			fmt.Fprint(w, `<img src="/slow.png"><script>document.addEventListener("DOMContentLoaded",()=>setTimeout(()=>document.querySelector("button").textContent="Hydrated",250))</script><button onclick="setTimeout(()=>document.querySelector('dialog').show(),400)">Show</button><input aria-label="Search"><table>`, strings.Repeat("<tr><td>"+strings.Repeat("x", 100)+"</td></tr>", 820), `</table><dialog aria-label="Details"><button>Apply</button></dialog>`)
 			return
 		}
 		if r.URL.Path == "/redirect" {
@@ -269,7 +269,7 @@ func smokeEmbedded(ctx context.Context, h *browserHost, r *mcpbrowser.Relay, sit
 	}
 	start := time.Now()
 	v, err = call("browser_tabs", browserMap{"action": "new", "url": site + "/large"})
-	if err != nil || !strings.Contains(string(v), "truncated") || time.Since(start) >= 2500*time.Millisecond {
+	if err != nil || !strings.Contains(string(v), "truncated") || !strings.Contains(string(v), "Hydrated") || time.Since(start) >= 2500*time.Millisecond {
 		return fmt.Errorf("slow snapshot %v %d %v", time.Since(start), len(v), err)
 	}
 	fmt.Printf("large snapshot before image completion %v\n", time.Since(start))

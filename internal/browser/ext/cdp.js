@@ -274,8 +274,19 @@ export async function waitForPageSettle(tabId) {
       timer = setTimeout(resolve, 1200);
     })]);
   } catch (err) {
-    if (!/context.*destroyed|navigated/i.test(err.message)) throw err;
-    await waitForTabComplete(tabId);
+    const navigating = /context.*destroyed|cannot find context|navigated/i;
+    if (!navigating.test(err.message)) throw err;
+    clearTimeout(timer);
+    const deadline = Date.now() + 3000;
+    const timeout = new Promise(resolve => { timer = setTimeout(resolve, 3000); });
+    while (Date.now() < deadline) {
+      const ready = await Promise.race([timeout, evaluateScript(tabId, 'document.readyState !== "loading"')]).catch((error) => {
+        if (!navigating.test(error.message)) throw error;
+        return false;
+      });
+      if (ready !== false) return;
+      await sleep(Math.min(100, deadline - Date.now()));
+    }
   } finally {
     clearTimeout(timer);
   }

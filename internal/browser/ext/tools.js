@@ -208,7 +208,7 @@ async function handleWait(ctx, tabId, args) {
   const deadline = Date.now() + Math.min(60000, Math.max(1000, (Number(args.timeout) || 10) * 1000));
   while (Date.now() < deadline) {
     const tab = await chrome.tabs.get(tabId);
-    const body = args.text || args.textGone ? await evaluateScript(tabId, "() => document.body?.innerText") : "";
+    const body = args.text || args.textGone ? await evaluateScript(tabId, "() => document.body?.innerText").catch(() => null) : "";
     if ((!args.url || tab.url?.includes(args.url)) && typeof body === "string" &&
         (!args.text || body.includes(args.text)) && (!args.textGone || !body.includes(args.textGone))) {
       return { ...await ctx.snapshotOfTab(tabId), ownedTabId: tabId };
