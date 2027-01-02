@@ -461,6 +461,7 @@
   box-shadow: var(--shadow-pop);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
+  animation: ui-dialog-in var(--motion-overlay) var(--ease-standard);
 }
 
 :root[data-theme="dark"] .lib-savebar {

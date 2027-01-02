@@ -110,6 +110,7 @@
   flex-direction: column;
   gap: 8px;
   user-select: none;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .nf-pop-head {

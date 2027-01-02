@@ -243,6 +243,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .data-table-popover {

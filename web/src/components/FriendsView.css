@@ -331,6 +331,7 @@
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
+  animation: ui-dialog-in var(--motion-overlay) var(--ease-standard);
 }
 
 .friends-modal-pass {
@@ -729,21 +730,14 @@
   cursor: not-allowed;
 }
 
-@media (max-width: 1080px) {
-  .friends-chat-stage > .grp-scene-col {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    max-width: 100%;
-    z-index: 30;
-    box-shadow: var(--shadow-panel);
-  }
-}
-
 @media (max-width: 780px) {
   .friends-view {
     flex-direction: column;
+  }
+  .friends-rail-dock,
+  .friends-rail-dock > .dock-pane-inner {
+    width: 100%;
+    height: auto;
   }
   .friends-detail-pane {
     padding: 16px;

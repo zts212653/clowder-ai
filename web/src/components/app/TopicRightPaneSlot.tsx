@@ -1,4 +1,4 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, type ReactNode } from "react";
 import { api, type CatGroupView } from "../../lib/api";
 import { buildLoopMarkdownLink } from "../../lib/loopLink";
 import { SCENE_OVERLAY_BREAKPOINT_PX, SCENE_WIDTH_SPEC } from "../../lib/paneWidth";
@@ -11,6 +11,7 @@ import {
   setSceneOpen as setWorkbenchSceneOpen,
 } from "../../lib/workbenchTabs";
 import type { useSocialThreadPane } from "../../hooks/useSocialThreadPane";
+import { DockPane } from "../../ui/DockPane";
 import { PaneResizer } from "../../ui/PaneResizer";
 import type { TopicWorkbenchPaneProps } from "./TopicWorkbenchPane";
 
@@ -27,6 +28,54 @@ const TopicSceneSlot = lazy(() =>
   import("./TopicSceneSlot").then((m) => ({ default: m.TopicSceneSlot })),
 );
 
+function renderCompanionRightPane(props: TopicWorkbenchPaneProps) {
+  const { activeTopic, workspace, prefs, modals, extras, workbench, onOpenTopic } = props;
+  const { L } = prefs.i18nCtxValue;
+  if (!extras.companion) return null;
+  const applyBrowseWidth = (px: number, persist: boolean) => {
+    const ratio = sceneWidthRatioFromWidth(px, prefs.viewportWidth);
+    workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio), persist);
+  };
+  return (
+    <Suspense fallback={null}>
+      <CompanionPanel
+        snapshot={extras.companion}
+        agents={workspace.agents}
+        width={workbench.effectiveSceneWidth}
+        resizer={
+          <PaneResizer
+            side="right"
+            variant="edge"
+            width={workbench.effectiveSceneWidth}
+            defaultWidth={SCENE_WIDTH_SPEC.defaultWidth}
+            minWidth={SCENE_WIDTH_SPEC.minWidth}
+            maxWidth={prefs.sceneMaxWidth}
+            label={L("调整右侧记忆与挂念面板宽度", "Resize memory & follow-ups panel")}
+            onChange={(next) => applyBrowseWidth(next, false)}
+            onCommit={(finalWidth) => applyBrowseWidth(finalWidth, true)}
+            onReset={() => applyBrowseWidth(SCENE_WIDTH_SPEC.defaultWidth, true)}
+          />
+        }
+        focusMemoryId={extras.focusCompanionMemoryId}
+        onFocusMemoryHandled={() => extras.setFocusCompanionMemoryId(null)}
+        focusLoopId={extras.focusCompanionLoopId}
+        onFocusLoopHandled={() => extras.setFocusCompanionLoopId(null)}
+        focusRhythm={extras.focusCompanionRhythm}
+        onFocusRhythmHandled={() => extras.setFocusCompanionRhythm(false)}
+        onOpenMemberSettings={modals.openMemberSettings}
+        onOrganizeNow={extras.handleOrganizeCompanion}
+        onSnapshotChange={(next) => extras.setCompanion(next)}
+        onNewTopicFromLoop={props.onNewTopicFromLoop}
+        onQuoteLoop={(lp) => {
+          workbench.quoteInlineInChat(buildLoopMarkdownLink(lp.id, lp.title));
+          if (prefs.viewportWidth <= SCENE_OVERLAY_BREAKPOINT_PX) extras.setCompanionPanelOpen(false);
+        }}
+        onOpenTopic={onOpenTopic}
+      />
+    </Suspense>
+  );
+}
+
 export function TopicRightPaneSlot({
   props,
   activeGroup,
@@ -38,11 +87,22 @@ export function TopicRightPaneSlot({
   threadPane: ReturnType<typeof useSocialThreadPane>;
   groupFocusSafetyTick: number;
 }) {
-  const { activeTopic, workspace, prefs, modals, extras, workbench, stream, openTopicById, onOpenTopic } = props;
-  const { L } = prefs.i18nCtxValue;
+  const { activeTopic, workspace, prefs, modals, extras, workbench, stream, openTopicById } = props;
+
+  const isSceneOverlay = prefs.viewportWidth <= SCENE_OVERLAY_BREAKPOINT_PX;
+  const isGroupOverlay = prefs.viewportWidth <= 1080;
+
+  let open = false;
+  let size: number | undefined;
+  let overlay = false;
+  let expanded = false;
+  let content: ReactNode = null;
 
   if (threadPane.open) {
-    return (
+    open = true;
+    size = threadPane.overlay ? Math.min(360, prefs.viewportWidth) : threadPane.effectiveWidth;
+    overlay = threadPane.overlay;
+    content = (
       <Suspense fallback={null}>
         <SocialThreadPane
           socialTopic={activeTopic}
@@ -115,87 +175,57 @@ export function TopicRightPaneSlot({
         />
       </Suspense>
     );
+  } else if (workbench.showCompanion && extras.companion) {
+    open = extras.companionPanelOpen;
+    size = workbench.effectiveSceneWidth;
+    overlay = isSceneOverlay;
+    if (open) content = renderCompanionRightPane(props);
+  } else if (activeGroup && !workbench.activeWorkbenchTab) {
+    open = workbench.sceneOpen;
+    overlay = isGroupOverlay;
+    if (open) {
+      content = (
+        <Suspense fallback={null}>
+          <GroupInspectorPanel
+            group={activeGroup}
+            myDeviceId={extras.groupsSnapshot?.myDeviceId ?? ""}
+            agents={workspace.agents}
+            friends={extras.friendsSnapshot?.friends ?? []}
+            muted={Boolean(activeTopic.muted)}
+            focusSafetyTick={groupFocusSafetyTick}
+            onClose={() => {
+              workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, false));
+            }}
+            onToggleMute={() => props.onToggleMute(activeTopic)}
+            onSnapshotChange={extras.setGroupsSnapshot}
+            onGroupUpdated={(nextGroup) => {
+              extras.setGroupsSnapshot((prev) =>
+                prev ? { ...prev, groups: prev.groups.map((g) => (g.id === nextGroup.id ? nextGroup : g)) } : prev,
+              );
+            }}
+            onMentionCat={(mentionText) => workbench.quoteInlineInChat(mentionText)}
+            onLeftGroup={() => void workspace.refreshTopics()}
+          />
+        </Suspense>
+      );
+    }
+  } else {
+    open = workbench.sceneOpen;
+    size = workbench.effectiveSceneWidth;
+    overlay = isSceneOverlay;
+    expanded = Boolean(workbench.sceneExpanded && workbench.isViewingWorkbenchTab);
+    if (open) {
+      content = (
+        <Suspense fallback={null}>
+          <TopicSceneSlot {...props} />
+        </Suspense>
+      );
+    }
   }
-  if (workbench.showCompanion && extras.companion) {
-    if (!extras.companionPanelOpen) return null;
-    return (
-      <Suspense fallback={null}>
-        <CompanionPanel
-          snapshot={extras.companion}
-          agents={workspace.agents}
-          width={workbench.effectiveSceneWidth}
-          resizer={
-            <PaneResizer
-              side="right"
-              variant="edge"
-              width={workbench.effectiveSceneWidth}
-              defaultWidth={SCENE_WIDTH_SPEC.defaultWidth}
-              minWidth={SCENE_WIDTH_SPEC.minWidth}
-              maxWidth={prefs.sceneMaxWidth}
-              label={L("调整右侧记忆与挂念面板宽度", "Resize memory & follow-ups panel")}
-              onChange={(next) => {
-                const ratio = sceneWidthRatioFromWidth(next, prefs.viewportWidth);
-                workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio), false);
-              }}
-              onCommit={(finalWidth) => {
-                const ratio = sceneWidthRatioFromWidth(finalWidth, prefs.viewportWidth);
-                workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio));
-              }}
-              onReset={() => {
-                const ratio = sceneWidthRatioFromWidth(SCENE_WIDTH_SPEC.defaultWidth, prefs.viewportWidth);
-                workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio));
-              }}
-            />
-          }
-          focusMemoryId={extras.focusCompanionMemoryId}
-          onFocusMemoryHandled={() => extras.setFocusCompanionMemoryId(null)}
-          focusLoopId={extras.focusCompanionLoopId}
-          onFocusLoopHandled={() => extras.setFocusCompanionLoopId(null)}
-          focusRhythm={extras.focusCompanionRhythm}
-          onFocusRhythmHandled={() => extras.setFocusCompanionRhythm(false)}
-          onOpenMemberSettings={modals.openMemberSettings}
-          onOrganizeNow={extras.handleOrganizeCompanion}
-          onSnapshotChange={(next) => extras.setCompanion(next)}
-          onNewTopicFromLoop={props.onNewTopicFromLoop}
-          onQuoteLoop={(lp) => {
-            workbench.quoteInlineInChat(buildLoopMarkdownLink(lp.id, lp.title));
-            if (prefs.viewportWidth <= SCENE_OVERLAY_BREAKPOINT_PX) extras.setCompanionPanelOpen(false);
-          }}
-          onOpenTopic={onOpenTopic}
-        />
-      </Suspense>
-    );
-  }
-  if (activeGroup && !workbench.activeWorkbenchTab) {
-    if (!workbench.sceneOpen) return null;
-    return (
-      <Suspense fallback={null}>
-        <GroupInspectorPanel
-          group={activeGroup}
-          myDeviceId={extras.groupsSnapshot?.myDeviceId ?? ""}
-          agents={workspace.agents}
-          friends={extras.friendsSnapshot?.friends ?? []}
-          muted={Boolean(activeTopic.muted)}
-          focusSafetyTick={groupFocusSafetyTick}
-          onClose={() => {
-            workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, false));
-          }}
-          onToggleMute={() => props.onToggleMute(activeTopic)}
-          onSnapshotChange={extras.setGroupsSnapshot}
-          onGroupUpdated={(nextGroup) => {
-            extras.setGroupsSnapshot((prev) =>
-              prev ? { ...prev, groups: prev.groups.map((g) => (g.id === nextGroup.id ? nextGroup : g)) } : prev,
-            );
-          }}
-          onMentionCat={(mentionText) => workbench.quoteInlineInChat(mentionText)}
-          onLeftGroup={() => void workspace.refreshTopics()}
-        />
-      </Suspense>
-    );
-  }
-  return workbench.sceneOpen ? (
-    <Suspense fallback={null}>
-      <TopicSceneSlot {...props} />
-    </Suspense>
-  ) : null;
+
+  return (
+    <DockPane open={open} side="right" size={size} overlay={overlay} expanded={expanded}>
+      {content}
+    </DockPane>
+  );
 }

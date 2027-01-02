@@ -264,6 +264,7 @@
   flex-direction: column;
   gap: 2px;
   font-weight: 400;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .custom-pop > * {
@@ -401,6 +402,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  animation: ui-scrim-in var(--motion-fast) ease-out;
 }
 
 .modal {
@@ -413,6 +415,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  animation: ui-dialog-in var(--motion-overlay) var(--ease-standard);
 }
 
 .modal h3,
@@ -534,4 +537,62 @@
   justify-content: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Shared surface motion keyframes (docs/UI.md) */
+@keyframes ui-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ui-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ui-drawer-right-in {
+  from {
+    opacity: 0.72;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ui-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ui-subpage-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-backdrop,
+  .modal,
+  .custom-pop {
+    animation: none;
+  }
 }

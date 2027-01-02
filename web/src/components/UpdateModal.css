@@ -13,6 +13,7 @@
   background: var(--paper);
   color: var(--ink);
   box-shadow: var(--shadow-pop);
+  animation: ui-dialog-in var(--motion-overlay) var(--ease-standard);
 }
 
 .update-modal__head {

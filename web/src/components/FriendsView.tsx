@@ -14,6 +14,7 @@ import {
 } from "../lib/socialPlaza";
 import { toast } from "../lib/toast";
 import { useUserProfile } from "../lib/uiStyle";
+import { DockPane } from "../ui/DockPane";
 import type { PersistedPaneWidth } from "../ui/PaneResizer";
 import { TopicContextMenu, type TopicContextMenuState } from "../ui/TopicContextMenu";
 export { FriendDetailPane } from "./friends/FriendDetailPane";
@@ -465,35 +466,25 @@ export function FriendsView({
 
   return (
     <div className="friends-view">
-      {!hideRail && (
-        <SocialRailPane
-          snapshot={snapshot}
-          socialState={socialState}
-          plazaAvailable={plazaAvailable}
-          hubAvailable={hubAvailable}
-          loading={actions.loading}
-          mobile={remoteMode}
-          activeTab={effectiveTab}
-          onActiveTabChange={handleTabChange}
-          socialItems={socialItems}
-          chatsUnreadCount={chatsUnreadCount}
-          activeChatTopicId={activeChatTopicId}
-          circles={resolvedCircles}
-          selection={sel.socialSelection}
-          query={railQuery}
-          loadingCard={actions.loadingCard}
-          onQueryChange={setRailQuery}
-          onSelect={sel.setSocialSelection}
-          onSelectChatTopic={(tid) => onSelectChatTopic?.(tid)}
-          onOpenTopicContextMenu={handleOpenTopicContextMenu}
-          onOpenFriendTopic={(id) => void onOpenFriendTopic(id)}
-          onProbeFriend={(id) => void actions.handleProbe(id)}
-          onOpenCard={() => void actions.handleOpenCard()}
-          onOpenAdd={() => modals.setAddModalOpen(true)}
-          onOpenCreateGroup={hubAvailable ? () => modals.setCreateGroupOpen(true) : undefined}
-          railResize={railResize}
-        />
-      )}
+      <DockPane open={!hideRail} side="left" size={remoteMode ? undefined : railResize?.width} className="friends-rail-dock">
+        {!hideRail && (
+          <SocialRailPane
+            snapshot={snapshot} socialState={socialState} plazaAvailable={plazaAvailable} hubAvailable={hubAvailable}
+            loading={actions.loading} mobile={remoteMode} activeTab={effectiveTab} onActiveTabChange={handleTabChange}
+            socialItems={socialItems} chatsUnreadCount={chatsUnreadCount} activeChatTopicId={activeChatTopicId}
+            circles={resolvedCircles} selection={sel.socialSelection} query={railQuery} loadingCard={actions.loadingCard}
+            onQueryChange={setRailQuery} onSelect={sel.setSocialSelection}
+            onSelectChatTopic={(tid) => onSelectChatTopic?.(tid)}
+            onOpenTopicContextMenu={handleOpenTopicContextMenu}
+            onOpenFriendTopic={(id) => void onOpenFriendTopic(id)}
+            onProbeFriend={(id) => void actions.handleProbe(id)}
+            onOpenCard={() => void actions.handleOpenCard()}
+            onOpenAdd={() => modals.setAddModalOpen(true)}
+            onOpenCreateGroup={hubAvailable ? () => modals.setCreateGroupOpen(true) : undefined}
+            railResize={railResize}
+          />
+        )}
+      </DockPane>
 
       <FriendsMainContent
         effectiveTab={effectiveTab}

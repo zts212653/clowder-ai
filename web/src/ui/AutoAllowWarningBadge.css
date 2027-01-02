@@ -59,6 +59,7 @@
   text-align: left;
   color: var(--ink);
   font-weight: 400;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .safety-badge-pop-title {

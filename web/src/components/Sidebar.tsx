@@ -591,7 +591,8 @@ export function Sidebar(props: SidebarProps) {
     <aside
       className="sidebar"
       ref={ctrl.sidebarRef}
-      style={{ width: props.width, display: props.hidden ? "none" : undefined }}
+      style={{ width: props.width }}
+      aria-hidden={props.hidden || undefined}
     >
       {props.topHostSwitcher}
       {!hideTopSearchBar && (

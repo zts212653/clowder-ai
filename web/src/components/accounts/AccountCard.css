@@ -292,6 +292,7 @@
   background: rgb(0 0 0 / 14%);
   color: var(--ink);
   overflow: hidden;
+  animation: ui-scrim-in var(--motion-fast) ease-out;
 }
 .acct-drawer::backdrop { background: transparent; }
 .acct-drawer-panel {
@@ -306,14 +307,11 @@
   gap: 12px;
   background: var(--paper);
   box-shadow: var(--card-shadow);
+  animation: ui-drawer-right-in var(--motion-overlay) var(--ease-standard);
 }
 .acct-drawer-panel > * { flex: none; }
 .acct-drawer-panel .acct-exp-foot { flex-direction: column; align-items: flex-end; }
 .acct-drawer-panel .acct-alias-input { flex: 1; min-width: 0; }
-@media (prefers-reduced-motion: no-preference) {
-  .acct-drawer-panel { animation: acct-slide-in .18s ease-out; }
-  @keyframes acct-slide-in { from { transform: translateX(100%); } }
-}
 @container account-pane (max-width: 390px) {
   .acct-plat-top, .acct-card-top, .acct-plat-policy { flex-wrap: wrap; }
   .acct-card-who { flex-basis: 170px; }

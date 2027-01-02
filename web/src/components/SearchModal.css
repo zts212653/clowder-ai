@@ -5,6 +5,7 @@
   width: 580px; max-width: 92vw; max-height: 74vh; background: var(--elevated);
   border-radius: var(--r-lg); box-shadow: var(--shadow-pop);
   display: flex; flex-direction: column; overflow: hidden;
+  animation: ui-dialog-in var(--motion-overlay) var(--ease-standard);
 }
 
 .search-input-row {

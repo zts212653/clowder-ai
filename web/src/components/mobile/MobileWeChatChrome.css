@@ -591,6 +591,7 @@
   box-shadow: var(--shadow-pop);
   padding: 4px 0;
   z-index: calc(var(--z-popover) + 1);
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .m-wx-plus-item {

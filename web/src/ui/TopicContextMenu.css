@@ -13,6 +13,7 @@
   box-shadow: var(--shadow-pop);
   user-select: none;
   font-size: var(--text-md);
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .topic-ctx-submenu {

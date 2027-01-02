@@ -43,6 +43,7 @@
   box-shadow: var(--shadow-pop);
   font-size: var(--text-md);
   line-height: 1.5;
+  animation: ui-drawer-right-in var(--motion-overlay) var(--ease-standard);
 }
 .theme-drawer :is(header, footer),
 .theme-row {

@@ -14,6 +14,7 @@
   box-shadow: var(--shadow-pop);
   padding: 4px;
   z-index: 40;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .mention-pop.is-wide {

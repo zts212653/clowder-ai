@@ -13,6 +13,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .fp-pop.is-up {

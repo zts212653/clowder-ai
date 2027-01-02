@@ -37,6 +37,7 @@
   flex-direction: column;
   overflow: hidden;
   user-select: none;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .wt-pop-head {

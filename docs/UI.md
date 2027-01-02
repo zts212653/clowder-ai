@@ -30,7 +30,7 @@
 | 高度 | 控件 24 · 28 · 32；设置行至少 44，列表行至少 60，字号调大时能撑开 |
 | 图标 | 12 · 14 · 16 · 20，描边 1.75 |
 | 阴影 | 平面和细框不用 · 卡片用 `--shadow-island` · 浮层用 `--shadow-pop` |
-| 动效 | 悬停 120ms · 展开 200ms，只动透明度和位移，尊重系统的“减少动态效果” |
+| 动效 | 悬停 120ms (`--motion-fast`) · 浮层 140ms (`--motion-pop`) · 停靠侧栏与弹窗 180ms (`--motion-panel` / `--motion-overlay`)，统一曲线 `--ease-standard`，尊重系统的“减少动态效果”（自动归 0ms）；禁 `transition: all` |
 | 文字色 | `--ink-strong` 标题和名称 · `--ink` 正文 · `--ink-2` 次要信息 · `--ink-3` 只给删掉也不影响使用的字 |
 
 字号、圆角、颜色、阴影、层级会随设置和主题变，必须用变量。字号写 `--text-xs / sm / md / lg / xl`，圆角写 `--r-sm / md / lg`，标签和胶囊直接写 `4px`、`999px`。引用不存在的变量同样会被拦下。
@@ -49,8 +49,9 @@
 | 表单 | `SelectField` · `SearchField` · `NumberField` · `Checkbox` · `.toggle-switch` |
 | 成员 | `AgentAvatar` |
 | 人和他的猫 | `OwnerCatsRow`：一家一行，人在左、猫在右；整行可点的行里用 `CatPeek`，卡片底部用 `CatFold`；手机没有悬停，点开看名字 |
-| 菜单 | `.custom-pop` |
-| 弹窗 | `.modal` |
+| 菜单 | `.custom-pop`（带 `ui-pop-in`） |
+| 弹窗 | `.modal` + `.modal-backdrop`（带 `ui-dialog-in` / `ui-scrim-in`） |
+| 停靠侧栏 / 抽屉 | `DockPane`（左右/底部滑轨，拖拽与内置浏览器自动关过渡；覆盖抽屉用 `ui-drawer-right-in`） |
 | 空状态 | `.empty-stage`：一个图标、一句话、一个按钮；页头不再放同一个按钮 |
 | 滚动条 | 直接写 `overflow: auto`，颜色和显隐由 `tokens.css` 统一给；窄面板加 `.thin-scroll`。不要自己写 `:hover::-webkit-scrollbar-thumb`，两个浏览器内核移入时都不重绘 |
 
