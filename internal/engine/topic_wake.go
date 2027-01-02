@@ -382,6 +382,13 @@ func (e *Engine) ResumeTopicWakes(ctx context.Context) int {
 	return len(toArm)
 }
 
+func (e *Engine) topicWakeCanceled(topicID string, stopEpoch uint64) bool {
+	e.mu.Lock()
+	canceled := e.slotCoord.topicStopEpoch[topicID] != stopEpoch
+	e.mu.Unlock()
+	return canceled
+}
+
 func (e *Engine) fireTopicWake(topicID, wakeID string, stopEpoch uint64) {
 	if !e.startTask() {
 		return
@@ -414,7 +421,7 @@ func (e *Engine) fireTopicWake(topicID, wakeID string, stopEpoch uint64) {
 	}
 	e.mu.Unlock()
 
-	if e.topicDrainStopped(topicID, stopEpoch) {
+	if e.topicWakeCanceled(topicID, stopEpoch) {
 		return
 	}
 	tp, err := e.store.GetTopic(ctx, topicID)
@@ -441,7 +448,7 @@ func (e *Engine) fireTopicWake(topicID, wakeID string, stopEpoch uint64) {
 	content := header + "\n" + w.Prompt
 
 	ag, unavailableReason := e.resolveTopicWakeTarget(ctx, tp, strings.TrimSpace(w.AgentID), loc)
-	if e.topicDrainStopped(topicID, stopEpoch) {
+	if e.topicWakeCanceled(topicID, stopEpoch) {
 		return
 	}
 	if freshTP, fErr := e.store.GetTopic(ctx, topicID); fErr != nil || freshTP.Archived {
@@ -470,7 +477,7 @@ func (e *Engine) fireTopicWake(topicID, wakeID string, stopEpoch uint64) {
 
 	mu := e.topicDrainLock(topicID)
 	mu.Lock()
-	if e.topicDrainStopped(topicID, stopEpoch) {
+	if e.topicWakeCanceled(topicID, stopEpoch) {
 		mu.Unlock()
 		return
 	}

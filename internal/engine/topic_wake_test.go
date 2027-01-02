@@ -347,3 +347,73 @@ func TestTopicWakeAbortsWhenStoppedOrArchivedDuringDelivery(t *testing.T) {
 		})
 	}
 }
+
+func TestTopicWakeHandoverDuringDeliveryPreservesWakeInQueue(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "clowder.db")
+	stOld, stNew := openTestStore(t, dbPath), openTestStore(t, dbPath)
+	seedAgents(t, stOld, store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true})
+
+	var oldRuns, newRuns atomic.Int32
+	makeEng := func(st *store.Store, counter *atomic.Int32) *Engine {
+		m := runtime.NewMockRunner()
+		m.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+			counter.Add(1)
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "接管后执行成功"})
+		}
+		reg := runtime.NewDefaultRegistry()
+		reg.Register("mock", m)
+		e := New(st, reg)
+		e.SetTopicWakeConfigForTest(1*time.Millisecond, nil)
+		return e
+	}
+	engOld, engNew := makeEng(stOld, &oldRuns), makeEng(stNew, &newRuns)
+	t.Cleanup(func() {
+		engOld.CancelAll()
+		engNew.CancelAll()
+		engOld.Wait()
+		engNew.Wait()
+	})
+
+	tp := mustTopic(t, stOld, store.Topic{Title: "交接投递不丢闹钟", LeadAgentID: "claude"})
+	inResolve := make(chan struct{}, 1)
+	releaseResolve := make(chan struct{})
+	var hookActive atomic.Bool
+	engOld.SetAgentReadinessResolver(func(_ context.Context, agents []store.Agent) []store.Agent {
+		if hookActive.CompareAndSwap(true, false) {
+			inResolve <- struct{}{}
+			<-releaseResolve
+		}
+		return agents
+	})
+
+	if _, err := engOld.SetTopicWake(ctx, SetTopicWakeInput{
+		TopicID: tp.ID, AgentID: "claude", Prompt: "热重启交接期间到点",
+		WakeAt: time.Now().UTC().Add(80 * time.Millisecond).Format(time.RFC3339Nano),
+	}); err != nil {
+		t.Fatalf("SetTopicWake: %v", err)
+	}
+	hookActive.Store(true)
+	waitSignal(t, inResolve, "fireTopicWake did not reach agent resolution")
+
+	// Enter hot-handover drain mode mid-delivery on engOld, then let delivery finish persisting to queue.
+	engOld.EnterDrainMode(nil)
+	close(releaseResolve)
+	engOld.Wait()
+
+	if oldRuns.Load() != 0 {
+		t.Fatalf("draining predecessor must not start a new turn, oldRuns=%d", oldRuns.Load())
+	}
+	if qs, err := stNew.GetTopicQueueState(ctx, tp.ID); err != nil || len(qs.Items) != 1 {
+		t.Fatalf("handover mid-delivery must persist due wake to queue_entries, got %+v err=%v", qs, err)
+	}
+
+	// Successor resumes persisted queues and executes the due wake cleanly.
+	engNew.ResumePersistedQueues(ctx)
+	engNew.ResumeTopicWakes(ctx)
+	waitUntil(t, 3*time.Second, func() bool {
+		return newRuns.Load() == 1 && len(mustMessages(t, stNew, tp.ID)) == 2
+	}, "successor executed persisted wake from queue")
+	engNew.Wait()
+}
