@@ -261,26 +261,31 @@ func writeClaudeSystemPromptTempFile(prompt string) (string, error) {
 	return tmpPath, nil
 }
 
-func claudeRunEnv(req RunRequest) []string {
-	strip := []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"}
+func claudeRunEnvSpec(req RunRequest) (strip []string, extra map[string]string) {
+	strip = []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"}
 	ttl := strings.TrimSpace(req.ClaudeCacheTTL)
 	if ttl != "5m" && ttl != "1h" {
-		return sanitizeEnvForRequest(req, strip...)
+		return strip, req.Env
 	}
-	envCopy := make(map[string]string, len(req.Env)+2)
+	extra = make(map[string]string, len(req.Env)+2)
 	for k, v := range req.Env {
 		if strings.EqualFold(k, "CLAUDE_CODE_PROMPT_CACHE_TTL") || strings.EqualFold(k, "ENABLE_PROMPT_CACHING_1H") {
 			continue
 		}
-		envCopy[k] = v
+		extra[k] = v
 	}
-	envCopy["CLAUDE_CODE_PROMPT_CACHE_TTL"] = ttl
+	extra["CLAUDE_CODE_PROMPT_CACHE_TTL"] = ttl
 	if ttl == "1h" {
-		envCopy["ENABLE_PROMPT_CACHING_1H"] = "1"
+		extra["ENABLE_PROMPT_CACHING_1H"] = "1"
 	} else {
 		strip = append(strip, "ENABLE_PROMPT_CACHING_1H")
 	}
-	req.Env = envCopy
+	return strip, extra
+}
+
+func claudeRunEnv(req RunRequest) []string {
+	strip, extra := claudeRunEnvSpec(req)
+	req.Env = extra
 	return sanitizeEnvForRequest(req, strip...)
 }
 

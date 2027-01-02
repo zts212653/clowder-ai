@@ -659,6 +659,7 @@ func TestClaudeParserEmitsToolResultAndResolvesName(t *testing.T) {
 }
 
 func TestClaudeCacheTTLEnv(t *testing.T) {
+	t.Parallel()
 	envMap := func(env []string) map[string]string {
 		out := make(map[string]string, len(env))
 		for _, kv := range env {
@@ -669,11 +670,11 @@ func TestClaudeCacheTTLEnv(t *testing.T) {
 		return out
 	}
 
-	t.Setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h")
-	t.Setenv("ENABLE_PROMPT_CACHING_1H", "1")
-
+	hostWith1H := []string{"CLAUDE_CODE_PROMPT_CACHE_TTL=1h", "ENABLE_PROMPT_CACHING_1H=1"}
 	cases := []struct {
 		name    string
+		baseEnv []string
+		goos    string
 		ttl     string
 		reqEnv  map[string]string
 		wantTTL string
@@ -683,6 +684,8 @@ func TestClaudeCacheTTLEnv(t *testing.T) {
 	}{
 		{
 			name:    "follow CLI preserves host env",
+			baseEnv: hostWith1H,
+			goos:    "linux",
 			ttl:     "",
 			wantTTL: "1h",
 			want1H:  "1",
@@ -690,7 +693,17 @@ func TestClaudeCacheTTLEnv(t *testing.T) {
 			has1H:   true,
 		},
 		{
+			name:    "follow CLI injects nothing when host env unset",
+			baseEnv: nil,
+			goos:    "linux",
+			ttl:     "",
+			hasTTL:  false,
+			has1H:   false,
+		},
+		{
 			name:    "5m overrides ttl and strips 1h from host and req env",
+			baseEnv: hostWith1H,
+			goos:    "linux",
 			ttl:     "5m",
 			reqEnv:  map[string]string{"ENABLE_PROMPT_CACHING_1H": "1", "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h", "KEEP": "yes"},
 			wantTTL: "5m",
@@ -698,7 +711,18 @@ func TestClaudeCacheTTLEnv(t *testing.T) {
 			has1H:   false,
 		},
 		{
+			name:    "5m strips mixed-case host env on windows",
+			baseEnv: []string{"enable_prompt_caching_1h=1", "claude_code_prompt_cache_ttl=1h"},
+			goos:    "windows",
+			ttl:     "5m",
+			wantTTL: "5m",
+			hasTTL:  true,
+			has1H:   false,
+		},
+		{
 			name:    "1h injects both ttl and legacy compat flag",
+			baseEnv: hostWith1H,
+			goos:    "linux",
 			ttl:     "1h",
 			reqEnv:  map[string]string{"ENABLE_PROMPT_CACHING_1H": "0", "KEEP": "yes"},
 			wantTTL: "1h",
@@ -710,8 +734,10 @@ func TestClaudeCacheTTLEnv(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			origLen := len(tc.reqEnv)
-			got := envMap(claudeRunEnv(RunRequest{ClaudeCacheTTL: tc.ttl, Env: tc.reqEnv}))
+			strip, extra := claudeRunEnvSpec(RunRequest{ClaudeCacheTTL: tc.ttl, Env: tc.reqEnv})
+			got := envMap(sanitizeEnvForOS(tc.baseEnv, "", strip, extra, tc.goos))
 			if v, ok := got["CLAUDE_CODE_PROMPT_CACHE_TTL"]; ok != tc.hasTTL || v != tc.wantTTL {
 				t.Fatalf("CLAUDE_CODE_PROMPT_CACHE_TTL = (%q, %v), want (%q, %v)", v, ok, tc.wantTTL, tc.hasTTL)
 			}
@@ -723,26 +749,10 @@ func TestClaudeCacheTTLEnv(t *testing.T) {
 					t.Fatalf("expected unrelated req.Env preserved, got %q", got["KEEP"])
 				}
 				if len(tc.reqEnv) != origLen {
-					t.Fatalf("claudeRunEnv mutated caller req.Env")
+					t.Fatalf("claudeRunEnvSpec mutated caller req.Env")
 				}
 			}
 		})
-	}
-
-	t.Setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", "")
-	t.Setenv("ENABLE_PROMPT_CACHING_1H", "")
-	if err := os.Unsetenv("CLAUDE_CODE_PROMPT_CACHE_TTL"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Unsetenv("ENABLE_PROMPT_CACHING_1H"); err != nil {
-		t.Fatal(err)
-	}
-	gotEmpty := envMap(claudeRunEnv(RunRequest{}))
-	if _, ok := gotEmpty["CLAUDE_CODE_PROMPT_CACHE_TTL"]; ok {
-		t.Fatalf("follow CLI should not inject CLAUDE_CODE_PROMPT_CACHE_TTL when host env unset")
-	}
-	if _, ok := gotEmpty["ENABLE_PROMPT_CACHING_1H"]; ok {
-		t.Fatalf("follow CLI should not inject ENABLE_PROMPT_CACHING_1H when host env unset")
 	}
 }
 
