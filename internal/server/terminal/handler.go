@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -13,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
+	"github.com/meow-club/clowder-ai-air/internal/server/httpx"
 	"github.com/meow-club/clowder-ai-air/internal/term"
 )
 
@@ -52,27 +52,6 @@ func (c tunnelTermConn) Write(ctx context.Context, typ websocket.MessageType, da
 	return c.conn.Write(ctx, typ == websocket.MessageBinary, data)
 }
 
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
-}
-
-func writeErr(w http.ResponseWriter, status int, err error) {
-	writeJSON(w, status, map[string]string{"error": err.Error()})
-}
-
-func decodeOptionalJSON(r *http.Request, dst any) error {
-	if r.Body == nil {
-		return nil
-	}
-	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
-	if err := dec.Decode(dst); err != nil && !errors.Is(err, io.EOF) {
-		return err
-	}
-	return nil
-}
-
 func (h *Handler) HandleTunnelWS(ctx context.Context, rawPath string, conn relay.TunnelWSConn) {
 	if !relay.IsOwnedNodeTunnel(ctx) {
 		conn.Close("forbidden")
@@ -109,19 +88,19 @@ type clientMsg struct {
 }
 
 func (h *Handler) HandleList(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"terminals": h.terms.List(),
 	})
 }
 
 func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	var req term.CreateRequest
-	if err := decodeOptionalJSON(r, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+	if err := httpx.DecodeOptionalJSON(r, &req); err != nil {
+		httpx.WriteDecodeErr(w, err, "")
 		return
 	}
 	if procutil.IsUNCOrDevicePath(req.Cwd) {
-		writeErr(w, http.StatusBadRequest, errors.New("UNC, device, and remote file:// paths are not supported"))
+		httpx.WriteErr(w, http.StatusBadRequest, errors.New("UNC, device, and remote file:// paths are not supported"))
 		return
 	}
 	info, err := h.terms.Create(req)
@@ -130,38 +109,38 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, term.ErrTooManySessions) {
 			status = http.StatusTooManyRequests
 		}
-		writeErr(w, status, err)
+		httpx.WriteErr(w, status, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"terminal": info})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"terminal": info})
 }
 
 func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	deleted := h.terms.Delete(id)
-	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }
 
 func (h *Handler) HandleClear(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	if !h.terms.Clear(id) {
-		writeErr(w, http.StatusNotFound, errors.New("terminal session not found"))
+		httpx.WriteErr(w, http.StatusNotFound, errors.New("terminal session not found"))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"cleared": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"cleared": true})
 }
 
 func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin != "" && h.allowedOrigin != nil && !h.allowedOrigin(origin, r.Host) {
-		writeErr(w, http.StatusForbidden, errors.New("forbidden cross-origin terminal websocket"))
+		httpx.WriteErr(w, http.StatusForbidden, errors.New("forbidden cross-origin terminal websocket"))
 		return
 	}
 
 	id := strings.TrimSpace(r.PathValue("id"))
 	sess, ok := h.terms.Get(id)
 	if !ok {
-		writeErr(w, http.StatusNotFound, errors.New("terminal session not found"))
+		httpx.WriteErr(w, http.StatusNotFound, errors.New("terminal session not found"))
 		return
 	}
 

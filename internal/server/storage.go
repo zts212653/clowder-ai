@@ -41,13 +41,13 @@ func (s *Server) storageSources() storage.Sources {
 			}
 			return storage.BuildCaches(ctx, containers)
 		},
-		DataPath: s.commonsDataPath(),
+		DataPath: s.commonsH.DataPath(),
 		ScratchRoots: func(ctx context.Context) []string {
 			projects, err := s.store.ListProjects(ctx)
 			if err != nil {
 				return nil
 			}
-			roots := engine.ScratchRoots(s.commonsDataPath(), projects)
+			roots := engine.ScratchRoots(s.commonsH.DataPath(), projects)
 			return slices.DeleteFunc(roots, func(p string) bool { return !engine.SafeScratchRoot(p) })
 		},
 		Worktrees:            s.storageWorktrees,
@@ -223,7 +223,7 @@ func (s *Server) registerStorage() {
 			s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "storage_scan_updated", Data: v})
 		}
 	})
-	s.storage.SetCachePath(s.commonsDataPath)
+	s.storage.SetCachePath(func() string { return s.commonsH.DataPath() })
 	s.mux.HandleFunc("GET /api/v1/storage/snapshot", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.storage.Snapshot()) })
 	s.mux.HandleFunc("POST /api/v1/storage/scan", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

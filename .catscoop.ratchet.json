@@ -16,7 +16,7 @@
     "maxDebtMarkers": 0,
     "maxLayerViolations": 0,
     "maxGoSerialTests": 91,
-    "maxSharedStateSpread": 1325,
+    "maxSharedStateSpread": 1286,
     "newStateMaxFiles": 4,
     "newHostMaxFiles": 6
   },
@@ -80,9 +80,8 @@
     "internal/engine::turnRunner.sessLastEffort": 5,
     "internal/engine::turnRunner.task.topicID": 9,
     "internal/engine::turnRunner.turnLocale": 7,
-    "internal/friends::GroupManager.mu": 7,
-    "internal/friends::Manager.live": 6,
-    "internal/friends::Manager.mu": 14,
+    "internal/friends::Manager.live": 5,
+    "internal/friends::Manager.mu": 6,
     "internal/library::MCPServer.Args": 9,
     "internal/library::MCPServer.Command": 7,
     "internal/library::MCPServer.Env": 8,
@@ -118,7 +117,7 @@
     "internal/plugins::Manager": 11,
     "internal/relay::Hub": 13,
     "internal/relay::Manager": 11,
-    "internal/server::Server": 83,
+    "internal/server::Server": 79,
     "internal/store::Store": 33
   },
   "custom": {

@@ -1,4 +1,4 @@
-package server
+package commons
 
 import (
 	"errors"
@@ -13,77 +13,123 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/server/httpx"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-const commonsWatchDebounce = 250 * time.Millisecond
+const defaultWatchDebounce = 250 * time.Millisecond
 
-func (s *Server) commonsDataPath() string {
-	s.commonsState.mu.Lock()
-	p := s.commonsState.pathOverride
-	s.commonsState.mu.Unlock()
+// Handler serves the read-only shared SQLite commons API and manages its fsnotify watcher.
+type Handler struct {
+	engine *engine.Engine
+
+	mu           sync.Mutex
+	pathOverride string
+	debounce     time.Duration
+	watcher      *commonsWatcher
+}
+
+func NewHandler(eng *engine.Engine) *Handler { return &Handler{engine: eng} }
+
+// DataPath returns the active database path backing the commons SQLite directory.
+func (h *Handler) DataPath() string {
+	if h == nil {
+		return ""
+	}
+	h.mu.Lock()
+	p := h.pathOverride
+	h.mu.Unlock()
 	if p != "" {
 		return p
 	}
-	if s.engine != nil {
-		return s.engine.DataPath()
+	if h.engine != nil {
+		return h.engine.DataPath()
 	}
 	return ""
 }
 
-// SetCommonsDataPath overrides the instance database path used by the read-only
-// commons API and watcher (primarily useful in tests).
-func (s *Server) SetCommonsDataPath(dataPath string) {
-	s.commonsState.mu.Lock()
-	s.commonsState.pathOverride = strings.TrimSpace(dataPath)
-	old := s.commonsState.watcher
-	s.commonsState.watcher = nil
-	s.commonsState.mu.Unlock()
+// SetDebounce overrides the filesystem watch debounce window (used by tests).
+func (h *Handler) SetDebounce(d time.Duration) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.debounce = d
+	h.mu.Unlock()
+}
+
+// SetDataPath overrides the instance database path and restarts the commons watcher.
+func (h *Handler) SetDataPath(dataPath string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.pathOverride = strings.TrimSpace(dataPath)
+	old := h.watcher
+	h.watcher = nil
+	h.mu.Unlock()
 
 	if old != nil {
 		_ = old.Close()
 	}
-	s.ensureCommonsWatcher()
+	h.EnsureWatcher()
 }
 
-func (s *Server) ensureCommonsWatcher() {
-	dataPath := s.commonsDataPath()
-	if dataPath == "" || s.engine == nil {
+// Close stops any active filesystem watcher cleanly.
+func (h *Handler) Close() error {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	cw := h.watcher
+	h.watcher = nil
+	h.mu.Unlock()
+	if cw != nil {
+		return cw.Close()
+	}
+	return nil
+}
+
+func (h *Handler) EnsureWatcher() {
+	if h == nil {
 		return
 	}
-	s.commonsState.mu.Lock()
-	defer s.commonsState.mu.Unlock()
-	if s.commonsState.watcher != nil {
+	dataPath := h.DataPath()
+	if dataPath == "" || h.engine == nil {
 		return
 	}
-	debounce := s.commonsState.debounce
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.watcher != nil {
+		return
+	}
+	debounce := h.debounce
 	if debounce <= 0 {
-		debounce = commonsWatchDebounce
+		debounce = defaultWatchDebounce
 	}
-	w := newCommonsWatcher(dataPath, debounce, func(ev engine.SSEEvent) {
-		s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
+	h.watcher = newCommonsWatcher(dataPath, debounce, func(ev engine.SSEEvent) {
+		h.engine.Broker().Publish(engine.GlobalTopicKey, ev)
 	})
-	s.commonsState.watcher = w
 }
 
-func (s *Server) handleCommonsOverview(w http.ResponseWriter, r *http.Request) {
-	s.ensureCommonsWatcher()
-	overview, err := store.ReadCommonsOverview(r.Context(), s.commonsDataPath())
+func (h *Handler) HandleOverview(w http.ResponseWriter, r *http.Request) {
+	h.EnsureWatcher()
+	overview, err := store.ReadCommonsOverview(r.Context(), h.DataPath())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		httpx.WriteErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, overview)
+	httpx.WriteJSON(w, http.StatusOK, overview)
 }
 
-func (s *Server) handleCommonsTableRows(w http.ResponseWriter, r *http.Request) {
-	s.ensureCommonsWatcher()
+func (h *Handler) HandleTableRows(w http.ResponseWriter, r *http.Request) {
+	h.EnsureWatcher()
 	tableName := r.PathValue("name")
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
 
-	page, err := store.ReadCommonsTableRows(r.Context(), s.commonsDataPath(), tableName, store.CommonsRowsOptions{
+	page, err := store.ReadCommonsTableRows(r.Context(), h.DataPath(), tableName, store.CommonsRowsOptions{
 		Query:   q.Get("q"),
 		SortCol: q.Get("sort"),
 		SortDir: q.Get("dir"),
@@ -91,28 +137,28 @@ func (s *Server) handleCommonsTableRows(w http.ResponseWriter, r *http.Request) 
 		Offset:  offset,
 	})
 	if err != nil {
-		writeErrOrNotFoundMsg(w, http.StatusInternalServerError, err, "table not found")
+		httpx.WriteErrOrNotFoundMsg(w, http.StatusInternalServerError, err, "table not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, page)
+	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-func (s *Server) handleCommonsTableRow(w http.ResponseWriter, r *http.Request) {
-	s.ensureCommonsWatcher()
+func (h *Handler) HandleTableRow(w http.ResponseWriter, r *http.Request) {
+	h.EnsureWatcher()
 	tableName := r.PathValue("name")
 	rowIDStr := strings.TrimSpace(r.URL.Query().Get("rowid"))
 	rowID, err := strconv.ParseInt(rowIDStr, 10, 64)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, errors.New("invalid rowid"))
+		httpx.WriteErr(w, http.StatusBadRequest, errors.New("invalid rowid"))
 		return
 	}
 
-	detail, err := store.ReadCommonsTableRow(r.Context(), s.commonsDataPath(), tableName, rowID)
+	detail, err := store.ReadCommonsTableRow(r.Context(), h.DataPath(), tableName, rowID)
 	if err != nil {
-		writeErrOrNotFoundMsg(w, http.StatusInternalServerError, err, "row not found")
+		httpx.WriteErrOrNotFoundMsg(w, http.StatusInternalServerError, err, "row not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, detail)
+	httpx.WriteJSON(w, http.StatusOK, detail)
 }
 
 // commonsWatcher watches <dataPath>.commons (and its parent before lazy creation)
@@ -137,7 +183,6 @@ func resolveWatchPath(p string) string {
 	if resolved, err := procutil.EvalPath(clean); err == nil {
 		return filepath.Clean(resolved)
 	}
-	// If leaf does not exist yet (e.g. .commons before first write), resolve parent.
 	parent := filepath.Dir(clean)
 	if resolvedParent, err := procutil.EvalPath(parent); err == nil {
 		return filepath.Join(filepath.Clean(resolvedParent), filepath.Base(clean))
@@ -147,7 +192,7 @@ func resolveWatchPath(p string) string {
 
 func newCommonsWatcher(dataPath string, debounce time.Duration, publish func(ev engine.SSEEvent)) *commonsWatcher {
 	if debounce <= 0 {
-		debounce = commonsWatchDebounce
+		debounce = defaultWatchDebounce
 	}
 	dir, _, err := store.CommonsFilePath(dataPath)
 	if err != nil || dir == "" {
@@ -209,9 +254,6 @@ func (cw *commonsWatcher) detachCommonsDir() {
 	cw.mu.Unlock()
 	if was {
 		_ = cw.watcher.Remove(cw.commonsDir)
-		// On kqueue (macOS/BSD), Remove(dir) walks the directory on disk to unwatch
-		// child files; if dir was already removed or renamed away, orphaned child-path
-		// watches would otherwise block re-watching recreated files at the same path.
 		for _, base := range []string{"workspace.db", "workspace.db-wal", "workspace.db-shm", "workspace.db-journal"} {
 			_ = cw.watcher.Remove(filepath.Join(cw.commonsDir, base))
 		}
@@ -242,8 +284,6 @@ func readCommonsFileState(commonsDir string) commonsFileState {
 			_ = f.Close()
 		}
 	}
-	// Only treat non-empty WAL files as meaningful state: read-only SQLite
-	// connections in WAL mode can create/remove an empty 0-byte -wal file.
 	walPath := filepath.Join(commonsDir, "workspace.db-wal")
 	if info, err := os.Stat(walPath); err == nil && !info.IsDir() && info.Size() > 0 {
 		st.walSize = info.Size()
@@ -254,8 +294,6 @@ func readCommonsFileState(commonsDir string) commonsFileState {
 
 func isCommonsDBFile(name string) bool {
 	base := filepath.Base(name)
-	// Do not watch workspace.db-shm: read-only WAL readers touch -shm on open/close,
-	// which would cause SSE commons_changed -> GET /commons/overview -> -shm loop forever.
 	return base == "workspace.db" || base == "workspace.db-wal"
 }
 
@@ -308,12 +346,9 @@ func (cw *commonsWatcher) loop(initialState commonsFileState) {
 			cleanName := filepath.Clean(ev.Name)
 			base := filepath.Base(cleanName)
 			sameCommonsBase := strings.EqualFold(base, commonsBase)
-			// Fast-path skip unrelated sibling files (clowder.db, logs, temp files)
-			// before resolving symlinks via procutil.SamePath.
 			if !sameCommonsBase && !isCommonsDBFile(base) {
 				continue
 			}
-			// Event in parentDir concerning the .commons directory itself
 			if sameCommonsBase && procutil.SamePath(cleanName, cw.commonsDir) {
 				if ev.Op&(fsnotify.Create|fsnotify.Rename) != 0 {
 					cw.reattachCommonsDir()
@@ -324,7 +359,6 @@ func (cw *commonsWatcher) loop(initialState commonsFileState) {
 				}
 				continue
 			}
-			// Event inside .commons directory: only trigger on workspace.db* files (skip daily snapshots)
 			if isCommonsDBFile(base) && procutil.SamePath(filepath.Dir(cleanName), cw.commonsDir) {
 				if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
 					armDebounce()

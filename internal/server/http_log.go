@@ -3,7 +3,6 @@ package server
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -12,14 +11,13 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/server/httpx"
 )
 
 const (
 	slowHTTPThreshold   = 5 * time.Second
 	maxCapturedErrBytes = 256
 )
-
-type rawResponseWriterCtxKey struct{}
 
 func unwrapResponseWriter(w http.ResponseWriter) http.ResponseWriter {
 	for w != nil {
@@ -34,14 +32,6 @@ func unwrapResponseWriter(w http.ResponseWriter) http.ResponseWriter {
 		w = next
 	}
 	return nil
-}
-
-func responseWriterFromRequest(r *http.Request) http.ResponseWriter {
-	if r == nil {
-		return nil
-	}
-	w, _ := r.Context().Value(rawResponseWriterCtxKey{}).(http.ResponseWriter)
-	return w
 }
 
 type statusCaptureWriter struct {
@@ -124,7 +114,7 @@ func httpLogMiddleware(next http.Handler) http.Handler {
 		start := time.Now()
 		cw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
 		if rawW := unwrapResponseWriter(w); rawW != nil {
-			r = r.WithContext(context.WithValue(r.Context(), rawResponseWriterCtxKey{}, rawW))
+			r = r.WithContext(httpx.WithResponseWriter(r.Context(), rawW))
 		}
 		defer func() {
 			if rec := recover(); rec != nil {

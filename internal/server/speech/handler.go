@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
+	"github.com/meow-club/clowder-ai-air/internal/server/httpx"
 )
 
 var loopbackClient = &http.Client{Transport: &http.Transport{Proxy: nil}}
@@ -49,21 +50,15 @@ func readEndpoint(stateDir string) (endpoint, error) {
 	return ep, nil
 }
 
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
-}
-
 func writeFallback(w http.ResponseWriter, status int, fallbackOnMissing bool, state, pluginID, msg string) {
 	if fallbackOnMissing {
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"state": state, "pluginId": pluginID, "message": msg,
 			"maxAudioBytes": plugins.DefaultSpeechMaxAudioBytes, "maxDurationSeconds": plugins.DefaultSpeechMaxDurationSeconds,
 		})
 		return
 	}
-	writeJSON(w, status, map[string]any{"error": msg, "code": "not_ready"})
+	httpx.WriteJSON(w, status, map[string]any{"error": msg, "code": "not_ready"})
 }
 
 func (h *Handler) pluginsMgr() *plugins.Manager {
@@ -97,7 +92,7 @@ func (h *Handler) proxy(w http.ResponseWriter, r *http.Request, method, targetPa
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d%s", ep.Port, targetPath), bytes.NewReader(body))
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		httpx.WriteErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(ep.Token))
@@ -110,7 +105,7 @@ func (h *Handler) proxy(w http.ResponseWriter, r *http.Request, method, targetPa
 			writeFallback(w, http.StatusBadGateway, true, "error", active.PluginID, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "code": "inference_failed"})
+		httpx.WriteJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "code": "inference_failed"})
 		return
 	}
 	defer resp.Body.Close()
@@ -136,15 +131,15 @@ func (h *Handler) HandleTranscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	audio, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "invalid_wav"})
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "invalid_wav"})
 		return
 	}
 	if int64(len(audio)) > maxBytes {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "录音文件超过大小限制", "code": "audio_too_large"})
+		httpx.WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "录音文件超过大小限制", "code": "audio_too_large"})
 		return
 	}
 	if len(audio) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "录音内容为空", "code": "invalid_wav"})
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": "录音内容为空", "code": "invalid_wav"})
 		return
 	}
 	ct := strings.TrimSpace(r.Header.Get("Content-Type"))
