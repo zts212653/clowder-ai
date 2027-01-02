@@ -132,8 +132,18 @@ function TopicEffortPopover({
   const activeOverride = active.override;
   const activeSelected = active.effective;
 
+  // In a narrow window the trigger sits too far right for the menu: shift left just enough to fit.
+  const popRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const pop = popRef.current;
+    if (!pop) return;
+    pop.style.left = "0px";
+    pop.style.left = `${Math.min(0, window.innerWidth - 12 - pop.getBoundingClientRect().right)}px`;
+  });
+
   return (
     <div
+      ref={popRef}
       className="topic-effort-pop"
       role="dialog"
       aria-label={L("本话题思考强度", "Topic reasoning effort")}

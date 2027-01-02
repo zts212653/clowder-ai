@@ -68,9 +68,9 @@
 }
 
 .m-effort-pill {
-  flex: 1 1 64px;
+  flex: 1 0 calc(100% / var(--effort-cols) - 8px);
   height: 36px;
-  padding: 0 12px;
+  padding: 0 4px;
   border-radius: var(--r-md);
   background: var(--subtle);
   color: var(--_ef-ink, var(--ink-2));

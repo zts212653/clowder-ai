@@ -63,8 +63,9 @@
   position: absolute;
   left: 0;
   bottom: calc(100% + 8px);
-  min-width: 278px;
-  max-width: min(360px, calc(100vw - 32px));
+  width: max-content;
+  min-width: 22rem; /* seven Chinese levels in one row, so switching members keeps the width */
+  max-width: min(28rem, calc(100vw - 32px));
   background: var(--elevated);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
@@ -175,6 +176,7 @@
 }
 
 .topic-effort-pill {
+  flex: 1;
   height: 26px;
   padding: 0 8px;
   border-radius: var(--r-sm);
