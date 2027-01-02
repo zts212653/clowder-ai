@@ -64,8 +64,9 @@
   left: 0;
   bottom: calc(100% + 8px);
   width: max-content;
-  min-width: 22rem; /* seven Chinese levels in one row, so switching members keeps the width */
-  max-width: min(28rem, calc(100vw - 32px));
+  /* 22rem fits seven Chinese levels in one row, so switching members keeps the width. */
+  min-width: min(22rem, var(--effort-room, 100vw));
+  max-width: min(31rem, var(--effort-room, 100vw));
   background: var(--elevated);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
@@ -78,6 +79,8 @@
 }
 
 .topic-effort-tabs {
+  width: 0;
+  min-width: 100%; /* wrap to the menu instead of widening it */
   display: flex;
   align-items: center;
   gap: 4px;

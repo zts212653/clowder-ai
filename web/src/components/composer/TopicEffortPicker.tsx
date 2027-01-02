@@ -106,6 +106,35 @@ function TopicEffortAgentTabs({
   );
 }
 
+/** Keeps the menu inside the window and any pane that clips it: shifts sideways first, then narrows and wraps. */
+function useFitMenu() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const fit = () => {
+      const pop = ref.current;
+      if (!pop) return;
+      let left = 0;
+      let right = window.innerWidth;
+      for (let el = pop.parentElement; el; el = el.parentElement) {
+        if (getComputedStyle(el).overflowX === "visible") continue;
+        const clip = el.getBoundingClientRect();
+        left = Math.max(left, clip.left);
+        right = Math.min(right, clip.right);
+      }
+      left += 6;
+      right -= 6;
+      pop.style.left = "0px";
+      pop.style.setProperty("--effort-room", `${right - left}px`);
+      const box = pop.getBoundingClientRect();
+      pop.style.left = `${Math.max(left - box.left, Math.min(0, right - box.right))}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  });
+  return ref;
+}
+
 function TopicEffortPopover({
   popoverAgents,
   activeAgent,
@@ -131,15 +160,7 @@ function TopicEffortPopover({
       : L("CLI默认", "CLI default");
   const activeOverride = active.override;
   const activeSelected = active.effective;
-
-  // In a narrow window the trigger sits too far right for the menu: shift left just enough to fit.
-  const popRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const pop = popRef.current;
-    if (!pop) return;
-    pop.style.left = "0px";
-    pop.style.left = `${Math.min(0, window.innerWidth - 12 - pop.getBoundingClientRect().right)}px`;
-  });
+  const popRef = useFitMenu();
 
   return (
     <div
