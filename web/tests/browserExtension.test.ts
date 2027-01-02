@@ -4,7 +4,7 @@ import test from "node:test";
 import { waitForPageSettle } from "../../internal/browser/ext/cdp.js";
 import { executeTool } from "../../internal/browser/ext/tools.js";
 
-test("browser_wait requires every condition and never treats read errors as absence", { timeout: 12000 }, async (t) => {
+function setupBrowser(t) {
   const session = new Session();
   session.connect();
   t.after(() => {
@@ -12,10 +12,10 @@ test("browser_wait requires every condition and never treats read errors as abse
     delete globalThis.chrome;
     delete globalThis.document;
   });
-  let url = "https://example.org/start";
+  const tab = { url: "https://example.org/start" };
   globalThis.document = { body: { innerText: "Ready Busy" } };
   globalThis.chrome = {
-    tabs: { get: () => ({ url }) },
+    tabs: { get: () => tab },
     debugger: { sendCommand: (_, method, params) => session.post(method, params) },
   };
   let captures = 0;
@@ -24,16 +24,28 @@ test("browser_wait requires every condition and never treats read errors as abse
     snapshotOfTab: () => { captures++; return {}; },
   };
   const wait = (args) => executeTool(ctx, "test", "browser_wait", { timeout: 1, ...args });
-  await assert.rejects(wait({ text: "Ready", textGone: "Busy", url: "/start" }), { code: "TIMEOUT" });
-  await assert.rejects(wait({ text: "Missing", url: "/start" }), { code: "TIMEOUT" });
-  await assert.rejects(wait({ text: "Ready", url: "/end" }), { code: "TIMEOUT" });
+  return { wait, tab, captures: () => captures };
+}
+
+test("browser_wait requires every condition", async (t) => {
+  const { wait, captures } = setupBrowser(t);
+  await Promise.all([
+    assert.rejects(wait({ text: "Ready", textGone: "Busy", url: "/start" }), { code: "TIMEOUT" }),
+    assert.rejects(wait({ text: "Missing", url: "/start" }), { code: "TIMEOUT" }),
+    assert.rejects(wait({ text: "Ready", url: "/end" }), { code: "TIMEOUT" }),
+  ]);
+  assert.equal(captures(), 0);
+});
+
+test("browser_wait never treats read errors as absence and recovers after navigation", { timeout: 12000 }, async (t) => {
+  const { wait, captures, tab } = setupBrowser(t);
   delete globalThis.document;
   await assert.rejects(wait({ textGone: "Busy" }), { code: "TIMEOUT" });
-  assert.equal(captures, 0);
-  url = "https://example.org/end";
+  assert.equal(captures(), 0);
+  tab.url = "https://example.org/end";
   setTimeout(() => { globalThis.document = { body: { innerText: "Ready" } }; }, 50);
   await wait({ text: "Ready", textGone: "Busy", url: "/end" });
-  assert.equal(captures, 1);
+  assert.equal(captures(), 1);
 
   // A navigation destroys the old context before the next page finishes loading resources.
   const send = chrome.debugger.sendCommand;
