@@ -80,45 +80,6 @@ type Manager struct {
 	wsHandler          TunnelWSHandler
 }
 
-type daemonSession struct {
-	sessionID     string
-	clientID      string
-	cipher        *SessionCipher
-	conn          *websocket.Conn
-	writeMu       *sync.Mutex
-	isDirect      bool
-	isOwnedNode   bool
-	mu            sync.Mutex
-	sseCancel     map[string]context.CancelFunc
-	wsConns       map[string]*tunnelWSConn
-	streamCancels map[string]context.CancelFunc
-	maxStreamSeq  uint64
-	seenStreamSeq map[uint64]struct{}
-	closed        bool
-}
-
-func (s *daemonSession) closeAllSSE() {
-	s.mu.Lock()
-	s.closed = true
-	cancels := s.sseCancel
-	s.sseCancel = nil
-	wsConns := s.wsConns
-	s.wsConns = nil
-	streamCancels := s.streamCancels
-	s.streamCancels = nil
-	s.seenStreamSeq = nil
-	s.mu.Unlock()
-	for _, fn := range cancels {
-		fn()
-	}
-	for _, wc := range wsConns {
-		wc.closeLocal()
-	}
-	for _, fn := range streamCancels {
-		fn()
-	}
-}
-
 // NewManager initializes the daemon relay manager backed by <dataDir>/relay.json.
 func NewManager(configPath string, localHandler http.Handler, version string) (*Manager, error) {
 	cs, err := newConfigStore(configPath)
@@ -433,39 +394,6 @@ func (m *Manager) stopLoop() {
 	}
 }
 
-const (
-	relayMinBackoff        = 500 * time.Millisecond
-	relayMaxBackoff        = 2 * time.Minute
-	relayDisconnectLogWait = 5 * time.Minute
-)
-
-type reconnectPolicy struct {
-	backoff    time.Duration
-	lastLogAt  time.Time
-	suppressed int
-}
-
-func (p *reconnectPolicy) reset() { *p = reconnectPolicy{} }
-
-func (p *reconnectPolicy) nextDelay() time.Duration {
-	if p.backoff <= 0 {
-		p.backoff = relayMinBackoff
-	}
-	wait := jitterDuration(p.backoff)
-	p.backoff = min(p.backoff*2, relayMaxBackoff)
-	return wait
-}
-
-func (p *reconnectPolicy) shouldLogDisconnect(now time.Time) (bool, int) {
-	if p.lastLogAt.IsZero() || now.Sub(p.lastLogAt) >= relayDisconnectLogWait {
-		suppressed := p.suppressed
-		p.lastLogAt, p.suppressed = now, 0
-		return true, suppressed
-	}
-	p.suppressed++
-	return false, 0
-}
-
 func (m *Manager) connectLoop(ctx context.Context) {
 	var rp reconnectPolicy
 	for {
@@ -518,42 +446,6 @@ func (m *Manager) connectLoop(ctx context.Context) {
 			return
 		case <-time.After(wait):
 		}
-	}
-}
-
-func (m *Manager) runSingleConn(parentCtx context.Context, cfg Config, effURL string, isCustom bool, id *IdentityKey) (bool, error) {
-	wsURL := BuildDaemonWSURL(effURL)
-	if wsURL == "" {
-		return false, ErrInvalidRelayURL
-	}
-	ctx, cancel := context.WithCancel(parentCtx)
-	var work sync.WaitGroup
-	defer work.Wait()
-	defer cancel()
-
-	conn, err := m.dialAndRegisterRelay(ctx, cfg, wsURL, isCustom, id)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
-
-	connectedAt := time.Now()
-	watched := m.activateRelayConn(conn, cancel)
-	log.Printf("relay: connected to %s as %s (%s)", effURL, cfg.DeviceName, id.DeviceID())
-	if len(watched) > 0 {
-		_ = writeEnvelope(ctx, conn, &m.writeMu, Envelope{Op: "peer_watch", DeviceIDs: watched})
-	}
-	startPingLoop(ctx, conn, cancel, func() {
-		log.Printf("relay: ping timeout after %d consecutive misses (uptime %s), reconnecting", wsPingMaxMisses, time.Since(connectedAt).Round(time.Second))
-	})
-	defer m.deactivateRelayConn(conn)
-
-	for {
-		env, err := readEnvelope(ctx, conn)
-		if err != nil {
-			return true, err
-		}
-		m.dispatchRelayEnvelope(ctx, conn, cfg, id, env, &work)
 	}
 }
 
@@ -692,14 +584,6 @@ func (m *Manager) closeSession(conn *websocket.Conn, sessionID string) {
 	m.notifyStatus()
 }
 
-func (m *Manager) sendSessionError(ctx context.Context, conn *websocket.Conn, sessionID, msg string) {
-	_ = writeEnvelope(ctx, conn, &m.writeMu, Envelope{
-		Op:        "error",
-		SessionID: sessionID,
-		Error:     msg,
-	})
-}
-
 func (m *Manager) SetTunnelWSHandler(fn TunnelWSHandler) {
 	m.mu.Lock()
 	m.wsHandler = fn
@@ -768,4 +652,145 @@ func (m *Manager) attachHandshakeSession(ctx context.Context, conn *websocket.Co
 	}
 	m.sessions[sess.sessionID] = sess
 	return ""
+}
+
+// AddPeerStatusObserver appends an additional observer for peer online/offline updates.
+func (m *Manager) AddPeerStatusObserver(fn PeerStatusHandler) {
+	if fn == nil {
+		return
+	}
+	m.mu.Lock()
+	m.extraPeerStatusFns = append(m.extraPeerStatusFns, fn)
+	m.mu.Unlock()
+}
+
+// SetRoomEventHandler registers callbacks for encrypted room push events and WS reconnect syncs.
+func (m *Manager) SetRoomEventHandler(onEvent RoomEventHandler, onConnected func()) {
+	m.mu.Lock()
+	m.onRoomEventFn = onEvent
+	m.onRoomConnFn = onConnected
+	connected := m.connected
+	m.mu.Unlock()
+	if connected && onConnected != nil {
+		go onConnected()
+	}
+}
+
+// SetPeerMailboxHandler registers callbacks invoked when an offline friend handshake packet
+// arrives on the relay mailbox or when the daemon establishes/re-establishes its relay connection.
+func (m *Manager) SetPeerMailboxHandler(onNotify func(), onConnected func()) {
+	m.mu.Lock()
+	m.onPeerMailboxFn = onNotify
+	m.onPeerConnFn = onConnected
+	connected := m.connected
+	m.mu.Unlock()
+	if connected && onConnected != nil {
+		go onConnected()
+	}
+}
+
+// SetWebhookHandler registers callbacks invoked when a public webhook arrives on the relay
+// or when the daemon establishes/re-establishes its relay connection.
+func (m *Manager) SetWebhookHandler(onNotify func(), onConnected func()) {
+	m.mu.Lock()
+	m.onWebhookNotifyFn = onNotify
+	m.onWebhookConnFn = onConnected
+	connected := m.connected
+	m.mu.Unlock()
+	if connected && onConnected != nil {
+		go onConnected()
+	}
+}
+
+// SetDemandWebhookRelay requests that the outbound relay connection stay active for public
+// webhook notifications even when phone remote access and Cat Friends are turned off.
+func (m *Manager) SetDemandWebhookRelay(active bool) {
+	m.mu.Lock()
+	prev := m.demandWebhookRelay
+	m.demandWebhookRelay = active
+	demandAny := m.demandPeerRelay || m.demandWebhookRelay
+	m.mu.Unlock()
+
+	if prev == active {
+		return
+	}
+	m.reconcileOutboundLoop(demandAny)
+}
+
+// WatchExtraPeers registers an additional namespace of peer device IDs to watch alongside friends.
+func (m *Manager) WatchExtraPeers(namespace string, deviceIDs []string) {
+	namespace = strings.TrimSpace(namespace)
+	if namespace == "" {
+		return
+	}
+	m.mu.Lock()
+	if m.peerWatchExtra == nil {
+		m.peerWatchExtra = make(map[string][]string)
+	}
+	m.peerWatchExtra[namespace] = append([]string(nil), deviceIDs...)
+	merged := m.mergedWatchedPeersLocked()
+	conn := m.activeConn
+	m.mu.Unlock()
+	if conn != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = writeEnvelope(ctx, conn, &m.writeMu, Envelope{Op: "peer_watch", DeviceIDs: merged})
+		cancel()
+	}
+}
+
+func (m *Manager) mergedWatchedPeersLocked() []string {
+	seen := make(map[string]struct{}, len(m.watchedPeers))
+	out := make([]string, 0, len(m.watchedPeers))
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, dup := seen[id]; dup {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	for _, id := range m.watchedPeers {
+		add(id)
+	}
+	for _, ids := range m.peerWatchExtra {
+		for _, id := range ids {
+			add(id)
+		}
+	}
+	return out
+}
+
+func (m *Manager) dispatchRoomEvent(op string, payload json.RawMessage) {
+	m.mu.RLock()
+	fn := m.onRoomEventFn
+	m.mu.RUnlock()
+	if fn != nil {
+		go fn(op, payload)
+	}
+}
+
+func (m *Manager) peerRecvHandler() PeerRecvHandler {
+	m.mu.RLock()
+	fn := m.onPeerRecvFn
+	m.mu.RUnlock()
+	return fn
+}
+
+func (m *Manager) resolvePeerWaiter(reqID string, rep peerReply) {
+	if reqID == "" {
+		return
+	}
+	m.mu.Lock()
+	ch := m.peerWaiters[reqID]
+	delete(m.peerWaiters, reqID)
+	m.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- rep:
+		default:
+		}
+	}
 }

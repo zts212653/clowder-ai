@@ -34,18 +34,19 @@ func summarizeSteerPreview(content string, attachments []store.Attachment) strin
 var errSteerNotPublicTurn = errors.New("steer target is running a non-public turn")
 
 type steerRequest struct {
-	topicID      string
-	agentID      string
-	text         string
-	seenMsgID    string
-	attachments  []runtime.Attachment
-	publicOnly   bool
-	splitSegment bool
-	deferSplit   bool
-	localOnly    bool
-	eventMeta    *store.EventMeta
-	allowSlot    func(*agentSlot) bool
-	onDelivered  func() (string, error)
+	topicID       string
+	agentID       string
+	text          string
+	seenMsgID     string
+	attachments   []runtime.Attachment
+	publicOnly    bool
+	splitSegment  bool
+	deferSplit    bool
+	localOnly     bool
+	eventMeta     *store.EventMeta
+	thread        turnThread
+	requireThread bool
+	onDelivered   func() (string, error)
 }
 
 // steerPublic steers only into an active public-channel turn with segment splitting.
@@ -89,7 +90,8 @@ func (e *Engine) steerLocal(req steerRequest) (bool, error) {
 		if req.publicOnly && s.effectiveChannel() != store.ChannelPublic {
 			return false, true
 		}
-		if req.allowSlot != nil && !req.allowSlot(s) {
+		bound := s.thread.threadID != "" && s.thread.kind == req.thread.kind
+		if (req.requireThread || bound) && (req.thread.threadID == "" || s.thread != req.thread) {
 			return false, false
 		}
 		return true, false
@@ -329,13 +331,6 @@ func (e *Engine) bumpStopEpochLocked(topicID string) {
 	e.slotCoord.topicStopEpoch[topicID]++
 }
 
-func (e *Engine) interruptQueueLocked(s *agentSlot) {
-	for _, pending := range s.queue {
-		e.finishLocked(pending, store.StatusInterrupted, false)
-	}
-	s.queue = nil
-}
-
 // OnAgentDeleted cancels any active/queued runs for a deleted agent, stops any
 // disabled endless timers, broadcasts updated topic/queue snapshots, and resumes
 // queue draining for remaining agents.
@@ -357,7 +352,7 @@ func (e *Engine) OnAgentDeleted(ctx context.Context, agentID string, cleanup sto
 		if k.agentID != agentID {
 			continue
 		}
-		if s.busy || len(s.queue) > 0 || s.active != nil {
+		if s.busy || s.hasQueued() || s.active != nil {
 			if !seenCanceled[k.topicID] {
 				seenCanceled[k.topicID] = true
 				canceledTopics = append(canceledTopics, k.topicID)

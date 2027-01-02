@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -95,16 +96,16 @@ func (m *Manager) tick(ctx context.Context) {
 
 	m.mu.Lock()
 	cfg := m.cfg
-	loops := m.cloneLoopsLocked()
-	pendingCaptures := m.pendingCaptureCountLocked()
 	_, startedAt := m.runtimeInfoLocked()
-	busy := m.organizing || now.Before(m.retryAfter)
+	busy := m.activeRun != nil || now.Before(m.retryAfter)
 	hasBacklog := m.hasPendingBacklog
 	m.mu.Unlock()
 
 	if busy || !cfg.AutoOrganize {
 		return
 	}
+	loops := m.loops.clone()
+	pendingCaptures := m.captures.pendingCount()
 	// Skip background auto-organize quietly whenever the main cat is disabled or runtime-unavailable
 	// so we neither trigger doomed LLM turns nor spam warnings/retries until it becomes ready again.
 	if _, readyErr := m.CheckMainAgentReady(ctx); readyErr != nil {
@@ -221,14 +222,28 @@ func hasDuePendingLoop(loops []OpenLoop, now time.Time) bool {
 	return false
 }
 
+// A pass owns its inputs, progress and result. Manager publishes it only during
+// OrganizeNow so CLI writes and evidence checks can join the pass under m.mu.
 type organizeRunState struct {
-	start     time.Time
-	version   string
-	startedAt time.Time
-	cfg       Config
-	mems      []Memory
-	loops     []OpenLoop
-	captures  []Capture
+	start                      time.Time
+	version                    string
+	startedAt                  time.Time
+	cfg                        Config
+	mems                       []Memory
+	loops                      []OpenLoop
+	captures                   []Capture
+	scannedAt, extCLIScannedAt string
+	digestedCaptureIDs         []string
+	stats                      organizerTurnStats
+
+	// Also accessed by CLI handlers under m.mu. A non-nil, even empty,
+	// evidence set restricts writes to the current runner's sampled inputs.
+	scopeIDs                  map[string]bool
+	scopeSince                time.Time
+	memoryIDs, profileIDs     map[string]bool
+	loopsAdded                int
+	loopsUpdated, loopsClosed map[string]bool
+	sentSay                   bool
 }
 
 // OrganizeNow runs one delta-triggered (with full-history searchable) organize pass via the Main Cat.
@@ -250,26 +265,16 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 		return OrganizeResult{}, readyErr
 	}
 
-	st, skipRes, ok := m.beginOrganizeRun(manual)
-	if !ok {
+	st, skipRes := m.beginOrganizeRun(manual)
+	if st == nil {
 		return skipRes, nil
 	}
 	loc := m.resolvedLocale(ctx)
+	defer m.finishOrganizeRun(ctx, manual, loc, st, &res, &runErr)
 	m.publishUpdated(ctx)
-
-	var (
-		scannedAt          string
-		digestedCaptureIDs []string
-		extCLIScannedAt    string
-		turnStats          organizerTurnStats
-	)
-	defer func() {
-		m.finishOrganizeRun(ctx, manual, loc, st.start, scannedAt, digestedCaptureIDs, extCLIScannedAt, turnStats, &res, &runErr)
-	}()
 
 	deltaMsgs, since, usedManualFallback, err := m.loadOrganizeDelta(ctx, st.cfg, manual)
 	if err != nil {
-		runErr = err
 		return OrganizeResult{}, err
 	}
 	pendingCaptures, hasMoreCaptures := selectPendingCaptureBatch(st.captures, CaptureBatchLimit)
@@ -286,21 +291,19 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 	res.ScannedMsgs = len(deltaMsgs)
 	res.ScannedExternalCLI = len(extSessions)
 
-	stats, err := m.runOrganizerTurn(ctx, loc, st, mainAgent, deltaMsgs, loopTopicMsgs, pendingCaptures, extSessions, since)
-	turnStats = stats
+	st.stats, err = m.runOrganizerTurn(ctx, loc, st, mainAgent, deltaMsgs, loopTopicMsgs, pendingCaptures, extSessions, since)
 	if err != nil {
-		runErr = err
 		return OrganizeResult{}, err
 	}
 
 	if len(pendingCaptures) > 0 {
-		digestedCaptureIDs = make([]string, len(pendingCaptures))
+		st.digestedCaptureIDs = make([]string, len(pendingCaptures))
 		for i, c := range pendingCaptures {
-			digestedCaptureIDs[i] = c.ID
+			st.digestedCaptureIDs[i] = c.ID
 		}
 	}
 	if !latestExtAt.IsZero() {
-		extCLIScannedAt = latestExtAt.UTC().Format(time.RFC3339Nano)
+		st.extCLIScannedAt = latestExtAt.UTC().Format(time.RFC3339Nano)
 	}
 	if hasMoreCaptures || hasMoreExtCLI {
 		res.HasMore = true
@@ -316,37 +319,39 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 		}
 	}
 	if len(deltaMsgs) > 0 && !newWatermark.IsZero() && newWatermark.After(since) {
-		scannedAt = newWatermark.UTC().Format(time.RFC3339Nano)
+		st.scannedAt = newWatermark.UTC().Format(time.RFC3339Nano)
 	}
 	return res, nil
 }
 
-func (m *Manager) beginOrganizeRun(manual bool) (organizeRunState, OrganizeResult, bool) {
+func (m *Manager) beginOrganizeRun(manual bool) (*organizeRunState, OrganizeResult) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.organizing {
-		return organizeRunState{}, OrganizeResult{Skipped: true, SkipReason: "正在整理中，请稍候"}, false
+	if m.activeRun != nil {
+		m.mu.Unlock()
+		return nil, OrganizeResult{Skipped: true, SkipReason: "正在整理中，请稍候"}
 	}
 	if !manual && m.nowFn().Before(m.retryAfter) {
-		return organizeRunState{}, OrganizeResult{Skipped: true}, false
+		m.mu.Unlock()
+		return nil, OrganizeResult{Skipped: true}
 	}
-	m.organizing = true
-	m.runUpdatedID = map[string]bool{}
-	m.runUpdatedProfileID = map[string]bool{}
-	m.runLoopsAdded = 0
-	m.runLoopsUpdated = map[string]bool{}
-	m.runLoopsClosed = map[string]bool{}
-	m.runSentSay = false
 	version, startedAt := m.runtimeInfoLocked()
-	return organizeRunState{
-		start:     m.nowFn(),
-		version:   version,
-		startedAt: startedAt,
-		cfg:       m.cfg,
-		mems:      m.cloneMemoriesLocked(),
-		loops:     m.cloneLoopsLocked(),
-		captures:  m.cloneCapturesLocked(),
-	}, OrganizeResult{}, true
+	st := &organizeRunState{
+		memoryIDs:    map[string]bool{},
+		profileIDs:   map[string]bool{},
+		loopsUpdated: map[string]bool{},
+		loopsClosed:  map[string]bool{},
+		start:        m.nowFn(),
+		version:      version,
+		startedAt:    startedAt,
+		cfg:          m.cfg,
+		mems:         m.cloneMemoriesLocked(),
+	}
+	m.activeRun = st
+	m.mu.Unlock()
+
+	st.loops = m.loops.clone()
+	st.captures = m.captures.clone()
+	return st, OrganizeResult{}
 }
 
 func (m *Manager) resetRetryBackoffLocked() {
@@ -360,63 +365,45 @@ func (m *Manager) clearOrganizeErrorLocked() {
 	m.resetRetryBackoffLocked()
 }
 
-func (m *Manager) isOrganizingLocked() bool {
-	return m.organizing
-}
-
 func (m *Manager) recordRunMemoryUpdatedLocked(id string) {
-	if !m.organizing {
-		return
-	}
-	if m.runUpdatedID == nil {
-		m.runUpdatedID = map[string]bool{}
-	}
-	m.runUpdatedID[id] = true
-}
-
-func (m *Manager) recordRunLoopAddedLocked() {
-	if m.organizing {
-		m.runLoopsAdded++
+	if run := m.activeRun; run != nil {
+		run.memoryIDs[id] = true
 	}
 }
 
-func (m *Manager) recordLoopRunChangeLocked(lp OpenLoop, prevStatus string) {
-	if !m.organizing {
-		return
+func (m *Manager) recordRunLoopAdded() {
+	m.mu.Lock()
+	if run := m.activeRun; run != nil {
+		run.loopsAdded++
 	}
-	if lp.Status == "done" && prevStatus != "done" {
-		if m.runLoopsClosed == nil {
-			m.runLoopsClosed = map[string]bool{}
+	m.mu.Unlock()
+}
+
+func (m *Manager) recordLoopRunChange(lp OpenLoop, prevStatus string) {
+	m.mu.Lock()
+	if run := m.activeRun; run != nil {
+		if lp.Status == "done" && prevStatus != "done" {
+			run.loopsClosed[lp.ID] = true
+			delete(run.loopsUpdated, lp.ID)
+		} else if !run.loopsClosed[lp.ID] {
+			run.loopsUpdated[lp.ID] = true
 		}
-		m.runLoopsClosed[lp.ID] = true
-		delete(m.runLoopsUpdated, lp.ID)
-	} else if !m.runLoopsClosed[lp.ID] {
-		if m.runLoopsUpdated == nil {
-			m.runLoopsUpdated = map[string]bool{}
-		}
-		m.runLoopsUpdated[lp.ID] = true
 	}
+	m.mu.Unlock()
 }
 
 func (m *Manager) recordRunProactiveSentLocked() {
-	if m.organizing {
-		m.runSentSay = true
+	if run := m.activeRun; run != nil {
+		run.sentSay = true
 	}
 }
 
-// RecordAgentProfileUpdated records a member profile update performed by an agent
-// during an active organize pass so organize summaries accurately reflect profile writes.
+// RecordAgentProfileUpdated records a member profile update during the active pass.
 func (m *Manager) RecordAgentProfileUpdated(agentID string) {
 	agentID = strings.TrimSpace(agentID)
-	if agentID == "" {
-		return
-	}
 	m.mu.Lock()
-	if m.organizing {
-		if m.runUpdatedProfileID == nil {
-			m.runUpdatedProfileID = map[string]bool{}
-		}
-		m.runUpdatedProfileID[agentID] = true
+	if run := m.activeRun; run != nil && agentID != "" {
+		run.profileIDs[agentID] = true
 	}
 	m.mu.Unlock()
 }
@@ -450,30 +437,21 @@ func (m *Manager) recordOrganizeFailureLocked(loc i18n.Locale, now time.Time, ma
 	return friendlyMsg, logDetail, backoff, failures
 }
 
-func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.Locale, start time.Time, scannedAt string, digestedCaptureIDs []string, extCLIScannedAt string, turnStats organizerTurnStats, res *OrganizeResult, runErr *error) {
+func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.Locale, st *organizeRunState, res *OrganizeResult, runErr *error) {
 	now := m.nowFn()
+	turnStats := st.stats
 	m.mu.Lock()
-	updated := sortedMapKeys(m.runUpdatedID)
-	updatedProfiles := sortedMapKeys(m.runUpdatedProfileID)
-	loopsAdded := m.runLoopsAdded
-	loopsUpdated := len(m.runLoopsUpdated)
-	loopsClosed := len(m.runLoopsClosed)
-	sentSay := m.runSentSay
-	m.organizing = false
-	m.runUpdatedID = nil
-	m.runUpdatedProfileID = nil
-	m.runLoopsAdded = 0
-	m.runLoopsUpdated = nil
-	m.runLoopsClosed = nil
-	m.runSentSay = false
+	m.activeRun = nil
 	if turnStats.SessionID != "" {
 		m.cfg.IgnoredExternalCLISessionIDs = recordIgnoredExternalSessionID(m.cfg.IgnoredExternalCLISessionIDs, turnStats.SessionID)
 	}
 	interrupted := ctx.Err()
 	var (
-		logDetail string
-		backoff   time.Duration
-		failures  int
+		logDetail   string
+		backoff     time.Duration
+		failures    int
+		recordRun   *OrganizeRun
+		recordForce bool
 	)
 	switch {
 	case interrupted != nil:
@@ -487,70 +465,34 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 			*runErr = errors.New(friendlyMsg)
 		}
 	case !res.Skipped:
-		var (
-			digestedCount   int
-			commitCaptures  = func() {}
-			rollbackCapture = func() {}
-		)
-		if len(digestedCaptureIDs) > 0 {
-			var err error
-			digestedCount, commitCaptures, rollbackCapture, err = m.stageDigestedCapturesLocked(digestedCaptureIDs, now)
-			if err != nil {
-				persistErr := fmt.Errorf("保存见闻消化状态失败: %w", err)
-				_, logDetail, backoff, failures = m.recordOrganizeFailureLocked(loc, now, manual, persistErr)
-				*runErr = persistErr
-				*res = OrganizeResult{}
-				_ = m.saveConfigLocked()
-				break
-			}
-		}
-		nextCfg := m.cfg
-		if scannedAt != "" {
-			nextCfg.LastScannedCreatedAt = scannedAt
-		}
-		if extCLIScannedAt != "" {
-			nextCfg.LastExternalCLIScannedAt = extCLIScannedAt
-		}
-		nextCfg.LastOrganizedAt = now.UTC().Format(time.RFC3339)
-		nextCfg.LastOrganizeError = ""
-		nextCfg.LastOrganizeErrorDetail = ""
-		nextCfg.RecentlyUpdatedIDs = updated
-		summary := formatOrganizeSummary(loc, res.ScannedTopics, digestedCount, res.ScannedExternalCLI, len(updated), len(updatedProfiles), loopsAdded, loopsUpdated, loopsClosed, sentSay)
-		nextCfg.LastOrganizeSummary = summary
-		if err := atomicWriteJSON(m.configPath(), nextCfg); err != nil {
-			persistErr := fmt.Errorf("保存主猫整理状态失败: %w", err)
-			_, logDetail, backoff, failures = m.recordOrganizeFailureLocked(loc, now, manual, persistErr)
-			// Keeping captures pending in memory avoids silently dropping progress; attempt restore.
-			rollbackCapture()
-			*runErr = persistErr
+		if err := m.commitOrganizeRunLocked(loc, st, res, now); err != nil {
+			_, logDetail, backoff, failures = m.recordOrganizeFailureLocked(loc, now, manual, err)
+			*runErr = err
 			*res = OrganizeResult{}
 			break
 		}
-		commitCaptures()
-		m.cfg = nextCfg
 		m.resetRetryBackoffLocked()
 		m.hasPendingBacklog = res.HasMore
-		res.DigestedCaptures = digestedCount
-		res.UpdatedIDs = updated
-		res.UpdatedProfileIDs = updatedProfiles
-		res.LoopsAdded = loopsAdded
-		res.LoopsUpdated = loopsUpdated
-		res.LoopsClosed = loopsClosed
-		res.ProactiveSent = sentSay
-		res.Summary = summary
-		m.recordOrganizeRunLocked(newOrganizeRun(now, *res), manual)
+		run := newOrganizeRun(now, *res)
+		recordRun = &run
+		recordForce = manual
 	case manual: // nothing to go through, but the user asked for it
-		m.recordOrganizeRunLocked(newOrganizeRun(now, *res), true)
+		run := newOrganizeRun(now, *res)
+		recordRun = &run
+		recordForce = true
 	}
 	if interrupted == nil && (*runErr != nil || (res.Skipped && turnStats.SessionID != "")) {
 		_ = m.saveConfigLocked()
 	}
 	m.mu.Unlock()
+	if recordRun != nil {
+		m.runs.record(*recordRun, recordForce)
+	}
 	if interrupted != nil {
-		applog.Info("companion", "organize_interrupted", "elapsed", now.Sub(start), "err", interrupted)
+		applog.Info("companion", "organize_interrupted", "elapsed", now.Sub(st.start), "err", interrupted)
 	} else if *runErr != nil && !manual {
 		applog.Warn("companion", "auto_organize_failed",
-			"elapsed", now.Sub(start),
+			"elapsed", now.Sub(st.start),
 			"session", applog.ShortID(turnStats.SessionID),
 			"toolCalls", turnStats.ToolCalls,
 			"scannedMsgs", res.ScannedMsgs,
@@ -563,6 +505,39 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 		)
 	}
 	m.publishUpdated(context.Background())
+}
+
+func (m *Manager) commitOrganizeRunLocked(loc i18n.Locale, st *organizeRunState, res *OrganizeResult, now time.Time) error {
+	digestedIDs, err := m.captures.markDigested(st.digestedCaptureIDs, now)
+	if err != nil {
+		return fmt.Errorf("保存见闻消化状态失败: %w", err)
+	}
+	res.DigestedCaptures = len(digestedIDs)
+	res.UpdatedIDs = sortedMapKeys(st.memoryIDs)
+	res.UpdatedProfileIDs = sortedMapKeys(st.profileIDs)
+	res.LoopsAdded = st.loopsAdded
+	res.LoopsUpdated = len(st.loopsUpdated)
+	res.LoopsClosed = len(st.loopsClosed)
+	res.ProactiveSent = st.sentSay
+	res.Summary = res.summary(loc)
+
+	next := m.cfg
+	if st.scannedAt != "" {
+		next.LastScannedCreatedAt = st.scannedAt
+	}
+	if st.extCLIScannedAt != "" {
+		next.LastExternalCLIScannedAt = st.extCLIScannedAt
+	}
+	next.LastOrganizedAt = now.UTC().Format(time.RFC3339)
+	next.LastOrganizeError = ""
+	next.LastOrganizeErrorDetail = ""
+	next.RecentlyUpdatedIDs = res.UpdatedIDs
+	next.LastOrganizeSummary = res.Summary
+	if err := commitJSON(m.configPath(), &m.cfg, next); err != nil {
+		m.captures.revertDigested(digestedIDs)
+		return fmt.Errorf("保存主猫整理状态失败: %w", err)
+	}
+	return nil
 }
 
 func sortedMapKeys(src map[string]bool) []string {
@@ -641,27 +616,21 @@ func summarizeOrganizeInputs(deltaMsgs []store.RecentCrossTopicMessage, loopTopi
 func (m *Manager) ActiveOrganizeScope() (map[string]bool, time.Time, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.organizeScopeActive {
+	run := m.activeRun
+	if run == nil || run.scopeIDs == nil {
 		return nil, time.Time{}, false
 	}
-	ids := make(map[string]bool, len(m.organizeScopeMsgIDs))
-	for id := range m.organizeScopeMsgIDs {
-		ids[id] = true
-	}
-	return ids, m.organizeScopeSince, true
+	return maps.Clone(run.scopeIDs), run.scopeSince, true
 }
 
 func (m *Manager) enterOrganizeScope(msgIDs map[string]bool, since time.Time) func() {
 	m.mu.Lock()
-	m.organizeScopeMsgIDs = msgIDs
-	m.organizeScopeSince = since
-	m.organizeScopeActive = true
+	run := m.activeRun
+	run.scopeIDs, run.scopeSince = msgIDs, since
 	m.mu.Unlock()
 	return func() {
 		m.mu.Lock()
-		m.organizeScopeActive = false
-		m.organizeScopeMsgIDs = nil
-		m.organizeScopeSince = time.Time{}
+		run.scopeIDs = nil
 		m.mu.Unlock()
 	}
 }

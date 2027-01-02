@@ -15,6 +15,8 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+func (s *Server) pluginsManager() *plugins.Manager { return s.plugins }
+
 // SetPluginsManager attaches the external plugin manager and wires host registry sync,
 // hot-reload cache invalidation, and SSE notifications.
 func (s *Server) SetPluginsManager(pm *plugins.Manager) {
@@ -123,10 +125,10 @@ func (s *Server) warmPluginDiscovery(delay time.Duration) {
 }
 
 func (s *Server) attachPluginLibrarySyncer() {
-	if s.plugins == nil || s.libraryState.mgr == nil {
+	lib := s.loadedLibraryMgr()
+	if s.plugins == nil || lib == nil {
 		return
 	}
-	lib := s.libraryState.mgr
 	s.plugins.SetLibrarySyncer(func(bundled plugins.BundledLibrary) {
 		if _, err := lib.SyncPluginResources(MapBundledLibraryResources(bundled)); err != nil {
 			log.Printf("warn: sync plugin bundled library resources failed: %v", err)

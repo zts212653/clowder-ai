@@ -181,19 +181,19 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 	e.mu.Lock()
 	var groups []PlannedRestartParallelGroup
 	indices := map[*parallelGroup]int{}
-	turns := make([]PlannedRestartTurn, 0, len(e.slots))
-	for k, s := range e.slots {
+	var turns []PlannedRestartTurn
+	e.forEachSlotLocked(func(k slotKey, s *agentSlot) {
 		if s == nil || !s.busy {
-			continue
+			return
 		}
 		turn := PlannedRestartTurn{TopicID: k.topicID, AgentID: k.agentID, Channel: s.effectiveChannel(), InterruptedMessageID: s.activeMsgID,
 			TriggerMessageID: s.activeTriggerID, ReturnToAgentID: s.activeReturnTo, HopDepth: s.hopDepth}
 		g := s.activeParallel
 		if s.active == nil {
-			if len(s.queue) == 0 {
-				continue
+			q, ok := s.queuedHead()
+			if !ok {
+				return
 			}
-			q := s.queue[0]
 			turn.TriggerMessageID, turn.ReturnToAgentID, turn.HopDepth, g = q.trigger.ID, q.returnToAgentID, q.hopDepth, q.parallel
 		}
 		if g != nil && !g.finalized && !g.voided && e.topicStopEpochLocked(k.topicID) == g.stopEpoch {
@@ -207,7 +207,7 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 					if _, done := g.outcomes[id]; done {
 						continue
 					}
-					peer := e.slots[slotKey{topicID: g.topicID, agentID: id}]
+					peer := e.slotLocked(slotKey{topicID: g.topicID, agentID: id})
 					if peer == nil || peer.active == nil || peer.activeParallel != g || peer.effectiveChannel() != store.ChannelPublic {
 						complete = false
 						applog.Warn("engine", "planned_restart.parallel_skipped", "topic", applog.ShortID(g.topicID), "agent", id, "reason", "missing active turn")
@@ -224,7 +224,7 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 		}
 		turn.ParallelGroup = indices[g]
 		turns = append(turns, turn)
-	}
+	})
 	for _, turn := range e.plannedRestart.pending {
 		turn.ParallelGroup = 0 // indices belong to the previous manifest
 		turns = append(turns, turn)

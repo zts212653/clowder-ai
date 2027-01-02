@@ -207,6 +207,10 @@ func TestFriendTurnEnvBindingAndDifferentThreadQueuesWithoutSteer(t *testing.T) 
 		t.Fatalf("ActiveFriendTurnBinding = (%q, %q), want (peer_dev_A, ft_AAA)", gotDev, gotThread)
 	}
 
+	if dev, thread := eng.ActiveDeviceTurnBinding(outA.TopicID, "claude"); dev != "" || thread != "" {
+		t.Fatalf("friend turn exposed an owned-device reply destination: %q/%q", dev, thread)
+	}
+
 	outB := deliver("ft_BBB", "来自工作会话B的问题_UNIQUE_B")
 	outC := deliver("ft_CCC", "来自工作会话C的问题_UNIQUE_C")
 	if outA.TopicID == outB.TopicID || outA.TopicID == outC.TopicID || outB.TopicID == outC.TopicID {

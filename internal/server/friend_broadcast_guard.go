@@ -108,7 +108,7 @@ func (s *Server) broadcastGuard() *friendBroadcastGuard {
 
 func (s *Server) syncSocialFriendsAntiSpamHooks() {
 	fm := s.friendsManager()
-	sm := s.remoteState.social
+	sm := s.socialManager()
 	if fm == nil {
 		return
 	}
@@ -200,7 +200,7 @@ func (s *Server) handleBlockFriend(w http.ResponseWriter, r *http.Request) {
 	s.leaveDirectGroupsForBlockedPeer(r.Context(), id)
 	reported := false
 	reportErr := ""
-	if body.Report && s.remoteState.social != nil {
+	if sm := s.socialManager(); body.Report && sm != nil {
 		reason := strings.TrimSpace(body.Reason)
 		if reason == "" {
 			reason = "群发推广或骚扰消息"
@@ -209,7 +209,7 @@ func (s *Server) handleBlockFriend(w http.ResponseWriter, r *http.Request) {
 		if norm, _, ok := friends.NormalizeFriendID(targetID); ok {
 			targetID = norm
 		}
-		if rerr := s.remoteState.social.Report(r.Context(), relay.CommunityReportInput{
+		if rerr := sm.Report(r.Context(), relay.CommunityReportInput{
 			TargetType: "profile",
 			TargetID:   targetID,
 			Reason:     reason,

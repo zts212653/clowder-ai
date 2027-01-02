@@ -410,6 +410,27 @@ func (b *desktopBridge) EmitNotificationClick(ev notificationClickEvent) {
 	b.emitSSE("notification_click", ev)
 }
 
+func (b *desktopBridge) browserShellForAttach(requireShell bool) (*desktopShell, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || (requireShell && b.browserShell == nil) {
+		return nil, false
+	}
+	return b.browserShell, true
+}
+
+func (b *desktopBridge) setBrowserStop(stop func()) {
+	b.mu.Lock()
+	closed := b.closed
+	if !closed {
+		b.browserStop = stop
+	}
+	b.mu.Unlock()
+	if closed && stop != nil {
+		stop()
+	}
+}
+
 func (b *desktopBridge) isClosed() bool {
 	b.mu.Lock()
 	closed := b.closed
@@ -418,12 +439,12 @@ func (b *desktopBridge) isClosed() bool {
 }
 
 func (b *desktopBridge) Close() error {
+	var browserStop func()
 	b.mu.Lock()
 	if !b.closed {
 		b.closed = true
-		if b.browserStop != nil {
-			b.browserStop()
-		}
+		browserStop = b.browserStop
+		b.browserStop = nil
 		for ch := range b.clients {
 			close(ch)
 			delete(b.clients, ch)
@@ -431,6 +452,9 @@ func (b *desktopBridge) Close() error {
 		}
 	}
 	b.mu.Unlock()
+	if browserStop != nil {
+		browserStop()
+	}
 	if b.server == nil {
 		return nil
 	}

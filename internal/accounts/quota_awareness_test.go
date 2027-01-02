@@ -46,7 +46,7 @@ func TestCheckAgentQuotaStatus_ModelGroupResetAndAutoSwitch(t *testing.T) {
 		mgr.vaultMu.Unlock()
 		t.Fatalf("writeVaultLocked: %v", err)
 	}
-	mgr.cachedLiveIDs = map[string]string{
+	mgr.live.active = map[string]string{
 		AdapterAntigravity: "agy-feng",
 		AdapterCodex:       "codex-a",
 	}

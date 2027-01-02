@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
@@ -202,47 +203,34 @@ func TestTopicWakeLiveSteersActivePublicTurn(t *testing.T) {
 
 func TestTopicWakeExplicitAgentUnavailableDoesNotReassign(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	st := openTestStore(t, "")
-	seedAgents(t, st,
-		store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true},
-		store.Agent{ID: "codex", Name: "codex", DisplayName: "Codex", Adapter: "mock", Available: true},
-	)
-	var ranAgents []string
-	mock := runtime.NewMockRunner()
-	mock.Handler = func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-		ranAgents = append(ranAgents, req.AgentID)
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "should not run"})
-	}
-	reg := runtime.NewDefaultRegistry()
-	reg.Register("mock", mock)
-	eng := New(st, reg)
-	eng.SetTopicWakeConfigForTest(1*time.Millisecond, nil)
-	t.Cleanup(func() { eng.CancelAll(); eng.Wait() })
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, _ func(runtime.Event)) {
+			t.Errorf("explicit unavailable agent must never fall back, ran=%s", req.AgentID)
+		})
+		tp := mustTopic(t, st, store.Topic{Title: "指定成员删除", LeadAgentID: "claude"})
+		w, err := eng.SetTopicWake(ctx, SetTopicWakeInput{
+			TopicID: tp.ID, AgentID: "claude", Prompt: "仅限 claude 执行", DelaySeconds: 60,
+		})
+		if err != nil {
+			t.Fatalf("SetTopicWake: %v", err)
+		}
+		if err := st.DeleteAgent(ctx, "claude"); err != nil {
+			t.Fatalf("DeleteAgent: %v", err)
+		}
 
-	tp := mustTopic(t, st, store.Topic{Title: "指定成员删除", LeadAgentID: "claude"})
-	if _, err := eng.SetTopicWake(ctx, SetTopicWakeInput{
-		TopicID: tp.ID, AgentID: "claude", Prompt: "仅限 claude 执行",
-		WakeAt: time.Now().UTC().Add(120 * time.Millisecond).Format(time.RFC3339Nano),
-	}); err != nil {
-		t.Fatalf("SetTopicWake: %v", err)
-	}
-	if err := st.DeleteAgent(ctx, "claude"); err != nil {
-		t.Fatalf("DeleteAgent: %v", err)
-	}
-
-	waitUntil(t, 3*time.Second, func() bool {
+		time.Sleep(time.Until(w.WakeAt))
+		synctest.Wait()
+		eng.Wait()
 		got := mustGetTopic(t, st, tp.ID)
-		return got.Status == store.TopicNeedsReply && len(countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem)) == 1
-	}, "unclaimed wake receipt posted and topic marked needs_reply")
-	eng.Wait()
-
-	if len(ranAgents) != 0 {
-		t.Fatalf("explicit unavailable agent must never fall back to another agent, ran=%v", ranAgents)
-	}
-	if note := mustGetTopic(t, st, tp.ID).StatusNote; strings.HasPrefix(note, topicWakeNotePrefixZh) {
-		t.Fatalf("stale wake status note must be replaced, got %q", note)
-	}
+		receipts := countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem)
+		if got.Status != store.TopicNeedsReply || len(receipts) != 1 {
+			t.Fatalf("expected one unclaimed wake receipt and needs_reply, got %d and %s", len(receipts), got.Status)
+		}
+		if strings.HasPrefix(got.StatusNote, topicWakeNotePrefixZh) {
+			t.Fatalf("stale wake status note must be replaced, got %q", got.StatusNote)
+		}
+	})
 }
 
 func TestTopicWakeMissedWhileRunningIsSkipped(t *testing.T) {

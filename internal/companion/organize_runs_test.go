@@ -90,12 +90,13 @@ func TestOrganizeRunsRecordOnlyMeaningfulPassesAndSurviveReload(t *testing.T) {
 		t.Fatalf("organize records must stay out of the companion chat messages, got %+v err=%v", msgs, err)
 	}
 
-	mgr.mu.Lock()
-	mgr.organizeRuns = make([]OrganizeRun, maxOrganizeRuns)
-	mgr.organizeRuns[1].At = "second"
-	mgr.recordOrganizeRunLocked(OrganizeRun{At: "newest"}, true)
-	kept := mgr.organizeRuns
-	mgr.mu.Unlock()
+	mgr.runs.mu.Lock()
+	mgr.runs.loaded = true
+	mgr.runs.items = make([]OrganizeRun, maxOrganizeRuns)
+	mgr.runs.items[1].At = "second"
+	mgr.runs.mu.Unlock()
+	mgr.runs.record(OrganizeRun{At: "newest"}, true)
+	kept := mgr.runs.list()
 	if len(kept) != maxOrganizeRuns || kept[0].At != "second" || kept[len(kept)-1].At != "newest" {
 		t.Fatalf("expected only the oldest record to be evicted at %d, kept=%d", maxOrganizeRuns, len(kept))
 	}

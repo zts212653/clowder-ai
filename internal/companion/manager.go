@@ -2,8 +2,6 @@ package companion
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -48,29 +46,23 @@ type Manager struct {
 	socialPromptFn func(ctx context.Context, loc i18n.Locale) string
 	nowFn          func() time.Time
 
+	loops    *loopStore
+	captures *captureStore
+	runs     *organizeRunStore
+
 	mu                  sync.Mutex
 	loaded              bool
 	cfg                 Config
 	memories            []Memory
-	loops               []OpenLoop
-	captures            []Capture
-	organizeRuns        []OrganizeRun
 	sessionDirs         *runtime.SessionScanDirs
-	organizing          bool
-	organizeScopeMsgIDs map[string]bool
-	organizeScopeSince  time.Time
-	organizeScopeActive bool
-	runUpdatedID        map[string]bool
-	runUpdatedProfileID map[string]bool
-	runLoopsAdded       int
-	runLoopsUpdated     map[string]bool
-	runLoopsClosed      map[string]bool
-	runSentSay          bool
+	activeRun           *organizeRunState
 	hasPendingBacklog   bool
 	version             string
 	startedAt           time.Time
 	retryAfter          time.Time
 	consecutiveFailures int
+
+	proactiveMu sync.Mutex
 
 	loopMu  sync.Mutex
 	started bool
@@ -80,12 +72,16 @@ type Manager struct {
 }
 
 func NewManager(dir string, st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Manager {
+	cleanDir := filepath.Clean(dir)
 	return &Manager{
-		dir:     filepath.Clean(dir),
-		store:   st,
-		engine:  eng,
-		runners: runners,
-		nowFn:   time.Now,
+		dir:      cleanDir,
+		store:    st,
+		engine:   eng,
+		runners:  runners,
+		nowFn:    time.Now,
+		loops:    newLoopStore(filepath.Join(cleanDir, "loops.json")),
+		captures: newCaptureStore(filepath.Join(cleanDir, "captures.json")),
+		runs:     newOrganizeRunStore(filepath.Join(cleanDir, "organize_runs.json")),
 	}
 }
 
@@ -205,14 +201,12 @@ func (m *Manager) Dir() string { return m.dir }
 
 func (m *Manager) configPath() string   { return filepath.Join(m.dir, "config.json") }
 func (m *Manager) memoriesPath() string { return filepath.Join(m.dir, "memories.json") }
-func (m *Manager) loopsPath() string    { return filepath.Join(m.dir, "loops.json") }
-func (m *Manager) capturesPath() string { return filepath.Join(m.dir, "captures.json") }
 
 func (m *Manager) loadLocked() error {
 	if m.loaded {
 		return nil
 	}
-	m.cfg = loadConfigFile(m.configPath(), Config{
+	m.cfg = loadJSONFile(m.configPath(), Config{
 		AutoOrganize:           true,
 		IntervalHours:          DefaultIntervalHours,
 		MaxProactivePerDay:     DefaultMaxProactivePerDay,
@@ -231,21 +225,15 @@ func (m *Manager) loadLocked() error {
 		_ = m.saveConfigLocked()
 	}
 
-	m.loadLoopsLocked()
-	m.loadCapturesLocked()
-	m.loadOrganizeRunsLocked()
 	m.loaded = true
 	return nil
 }
 
-func (m *Manager) saveAllLocked() error {
+func (m *Manager) saveConfigAndMemoriesLocked() error {
 	if err := m.saveConfigLocked(); err != nil {
 		return err
 	}
-	if err := m.saveMemoriesLocked(); err != nil {
-		return err
-	}
-	return m.saveLoopsLocked()
+	return m.saveMemoriesLocked()
 }
 
 func (m *Manager) saveConfigLocked() error {
@@ -283,55 +271,14 @@ func (m *Manager) runtimeInfoLocked() (string, time.Time) {
 
 func (m *Manager) snapshotPromptState() (Config, []Memory, []OpenLoop, bool) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
 		return Config{}, nil, nil, false
 	}
-	return m.cfg, m.cloneMemoriesLocked(), m.cloneLoopsLocked(), true
-}
-
-func normalizeMemory(mem *Memory, fallbackOrder int) {
-	mem.Title = strings.TrimSpace(mem.Title)
-	mem.Prompt = strings.TrimSpace(mem.Prompt)
-	if mem.MaxChars < MinMaxChars {
-		mem.MaxChars = DefaultMaxChars
-	}
-	if mem.MaxChars > MaxMaxChars {
-		mem.MaxChars = MaxMaxChars
-	}
-	if mem.VisibleAgents == nil {
-		mem.VisibleAgents = []string{}
-	}
-	mem.VisibleAgents = dedupeStrings(mem.VisibleAgents)
-	if mem.Sources == nil {
-		mem.Sources = []string{}
-	}
-	mem.Sources = dedupeStrings(mem.Sources)
-	mem.Source = normalizeMemorySource(mem.Source)
-	if mem.SortOrder <= 0 {
-		mem.SortOrder = fallbackOrder
-	}
-	normalizeMemoryHistory(mem)
-}
-
-func dedupeStrings(in []string) []string {
-	out := make([]string, 0, len(in))
-	seen := make(map[string]bool, len(in))
-	for _, s := range in {
-		s = strings.TrimSpace(s)
-		if s == "" || seen[s] {
-			continue
-		}
-		seen[s] = true
-		out = append(out, s)
-	}
-	return out
-}
-
-func shortID(prefix string) string {
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	return prefix + hex.EncodeToString(b[:])
+	cfg := m.cfg
+	mems := m.cloneMemoriesLocked()
+	m.mu.Unlock()
+	return cfg, mems, m.loops.clone(), true
 }
 
 func (m *Manager) publishUpdated(ctx context.Context) {
@@ -348,30 +295,6 @@ func (m *Manager) publishUpdated(ctx context.Context) {
 	})
 }
 
-func pickDefaultMainAgent(agents []store.Agent) (store.Agent, bool) {
-	if len(agents) == 0 {
-		return store.Agent{}, false
-	}
-	// Prefer a runtime-ready antigravity, then any runtime-ready agent,
-	// then any enabled agent, then the first configured agent.
-	for _, a := range agents {
-		if isAgentReady(a) && (a.ID == "antigravity" || a.Adapter == "antigravity") {
-			return a, true
-		}
-	}
-	for _, a := range agents {
-		if isAgentReady(a) {
-			return a, true
-		}
-	}
-	for _, a := range agents {
-		if a.Available {
-			return a, true
-		}
-	}
-	return agents[0], true
-}
-
 func (m *Manager) resolvedLocale(ctx context.Context) i18n.Locale {
 	if m.store == nil {
 		return i18n.LocaleZhCN
@@ -380,37 +303,6 @@ func (m *Manager) resolvedLocale(ctx context.Context) i18n.Locale {
 		ctx = context.Background()
 	}
 	return m.store.GetResolvedLocale(ctx)
-}
-
-func dailyTopicTitleForLocale(loc i18n.Locale) string {
-	return i18n.Pick(loc, "伙伴", "Companion")
-}
-
-// normalizeLegacyDailyTopicTitle migrates historical default titles ("<name> · 日常",
-// "<name> · Daily", "日常", "Daily") to pure "伙伴" / "Companion" in their original
-// language. It is idempotent and preserves user-customized titles verbatim.
-func normalizeLegacyDailyTopicTitle(title string) (string, bool) {
-	trimmed := strings.TrimSpace(title)
-	if trimmed == "" {
-		return title, false
-	}
-	if trimmed == "日常" {
-		return "伙伴", true
-	}
-	if trimmed == "Daily" {
-		return "Companion", true
-	}
-	if strings.HasSuffix(trimmed, " · 日常") {
-		if strings.TrimSpace(strings.TrimSuffix(trimmed, " · 日常")) != "" {
-			return "伙伴", true
-		}
-	}
-	if strings.HasSuffix(trimmed, " · Daily") {
-		if strings.TrimSpace(strings.TrimSuffix(trimmed, " · Daily")) != "" {
-			return "Companion", true
-		}
-	}
-	return title, false
 }
 
 // EnsureReady ensures MainAgentID is valid and the dedicated daily companion topic exists in store.
@@ -475,7 +367,7 @@ func (m *Manager) ensureDailyTopic(ctx context.Context, loc i18n.Locale, mainAge
 	if m.store == nil {
 		if changed {
 			m.mu.Lock()
-			_ = m.saveAllLocked()
+			_ = m.saveConfigAndMemoriesLocked()
 			m.mu.Unlock()
 		}
 		return nil
@@ -547,7 +439,7 @@ func (m *Manager) ensureDailyTopic(ctx context.Context, loc i18n.Locale, mainAge
 		changed = true
 	}
 	if changed {
-		_ = m.saveAllLocked()
+		_ = m.saveConfigAndMemoriesLocked()
 	}
 	m.mu.Unlock()
 	return nil
@@ -563,17 +455,20 @@ func (m *Manager) CompanionTopicID() string {
 
 // Snapshot returns the full UI view of companion config, memories, and open loops.
 func (m *Manager) Snapshot(ctx context.Context) (Snapshot, error) {
+	loc := m.resolvedLocale(ctx)
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
 		return Snapshot{}, err
 	}
-	loc := m.resolvedLocale(ctx)
 	cfg := m.cfg
-	cfg.LastOrganizeError, cfg.LastOrganizeErrorDetail = normalizeStoredOrganizeError(loc, cfg.LastOrganizeError, cfg.LastOrganizeErrorDetail)
 	cfg.RecentlyUpdatedIDs = append([]string{}, m.cfg.RecentlyUpdatedIDs...)
-	cfg.Greeting = activeGreetingAt(m.cfg.Greeting, m.nowFn())
 	rawMems := m.cloneMemoriesLocked()
+	organizing := m.activeRun != nil
+	m.mu.Unlock()
+
+	cfg.LastOrganizeError, cfg.LastOrganizeErrorDetail = normalizeStoredOrganizeError(loc, cfg.LastOrganizeError, cfg.LastOrganizeErrorDetail)
+	cfg.Greeting = activeGreetingAt(cfg.Greeting, m.nowFn())
 	mems := make([]Memory, len(rawMems))
 	for i, item := range rawMems {
 		item = publicMemory(item)
@@ -595,7 +490,7 @@ func (m *Manager) Snapshot(ctx context.Context) (Snapshot, error) {
 	sort.SliceStable(mems, func(i, j int) bool {
 		return mems[i].SortOrder < mems[j].SortOrder
 	})
-	rawLoops := m.cloneLoopsLocked()
+	rawLoops := m.loops.clone()
 	loops := make([]OpenLoop, len(rawLoops))
 	for i, lp := range rawLoops {
 		if v, ok := store.ClipRunes(lp.Title, store.MaxTitleRunes); ok {
@@ -618,10 +513,10 @@ func (m *Manager) Snapshot(ctx context.Context) (Snapshot, error) {
 	}
 	return Snapshot{
 		Config:          cfg,
-		Organizing:      m.isOrganizingLocked(),
+		Organizing:      organizing,
 		Memories:        mems,
 		Loops:           loops,
-		PendingCaptures: m.pendingCaptureCountLocked(),
+		PendingCaptures: m.captures.pendingCount(),
 	}, nil
 }
 
@@ -701,7 +596,10 @@ func (m *Manager) UpdateConfig(ctx context.Context, in UpdateConfigInput) (Snaps
 		m.cfg.ProactiveCooldownHours = v
 	}
 	topicID = m.cfg.TopicID
-	err := m.saveAllLocked()
+	err := m.saveConfigLocked()
+	if err == nil && mainChanged {
+		err = m.saveMemoriesLocked()
+	}
 	m.mu.Unlock()
 	if err != nil {
 		return Snapshot{}, err
@@ -739,17 +637,132 @@ func (m *Manager) SetRuntimeInfo(version string, startedAt time.Time) {
 	m.startedAt = startedAt.UTC().Truncate(time.Second)
 }
 
-func (m *Manager) withLocked(fn func() error) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return fn()
+type agentDeleteResult struct {
+	wasMain        bool
+	newMainID      string
+	topicID        string
+	changed        bool
+	resyncMemories []Memory
 }
 
-func (m *Manager) withLoadedLocked(fn func() error) error {
+func (m *Manager) reconcileAgentDeleted(deletedID string, agents []store.Agent) (agentDeleteResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.loadLocked(); err != nil {
+		return agentDeleteResult{}, err
+	}
+	res := agentDeleteResult{wasMain: m.cfg.MainAgentID == deletedID}
+	if res.wasMain {
+		m.clearOrganizeErrorLocked()
+		if picked, ok := pickDefaultMainAgent(agents); ok {
+			res.newMainID = picked.ID
+		}
+		m.cfg.MainAgentID = res.newMainID
+		res.changed = true
+	}
+	if m.cfg.Greeting != nil && m.cfg.Greeting.AgentID == deletedID {
+		m.cfg.Greeting.AgentID = ""
+		res.changed = true
+	}
+	replaceSingleWith := ""
+	if res.wasMain {
+		replaceSingleWith = res.newMainID
+	}
+	if memChanged, resync := m.removeAgentFromMemoriesLocked(deletedID, replaceSingleWith, true); memChanged {
+		res.changed = true
+		res.resyncMemories = resync
+	}
+	res.topicID, _ = m.topicAndMainAgentLocked()
+	if res.changed {
+		if err := m.saveConfigAndMemoriesLocked(); err != nil {
+			return agentDeleteResult{}, err
+		}
+	}
+	return res, nil
+}
+
+func (m *Manager) storeGreeting(greeting *DraftGreeting) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.loadLocked(); err != nil {
 		return err
 	}
-	return fn()
+	m.cfg.Greeting = greeting
+	return m.saveConfigLocked()
+}
+
+func (m *Manager) clearStoredGreeting() (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.loadLocked(); err != nil {
+		return false, err
+	}
+	if m.cfg.Greeting == nil {
+		return false, nil
+	}
+	m.cfg.Greeting = nil
+	return true, m.saveConfigLocked()
+}
+
+type proactiveGate struct {
+	topicID  string
+	mainID   string
+	today    string
+	memories []Memory
+	gated    bool
+	reason   string
+}
+
+func (m *Manager) checkProactiveGate(now time.Time) (proactiveGate, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.loadLocked(); err != nil {
+		return proactiveGate{}, err
+	}
+	topicID, mainID := m.topicAndMainAgentLocked()
+	if m.store == nil || topicID == "" {
+		return proactiveGate{}, errors.New("companion topic is not ready")
+	}
+	today := now.In(time.Local).Format("2006-01-02")
+	sentToday := m.cfg.ProactiveSentToday
+	if m.cfg.ProactiveDay != today {
+		sentToday = 0
+	}
+	if m.cfg.MaxProactivePerDay > 0 && sentToday >= m.cfg.MaxProactivePerDay {
+		return proactiveGate{
+			gated:  true,
+			reason: fmt.Sprintf("今日主动开口已达上限（%d/%d）", sentToday, m.cfg.MaxProactivePerDay),
+		}, nil
+	}
+	if m.cfg.ProactiveCooldownHours > 0 && m.cfg.LastProactiveAt != "" {
+		if prev, err := time.Parse(time.RFC3339, m.cfg.LastProactiveAt); err == nil {
+			cooldown := time.Duration(m.cfg.ProactiveCooldownHours) * time.Hour
+			if now.Sub(prev) < cooldown {
+				rem := cooldown - now.Sub(prev)
+				return proactiveGate{
+					gated:  true,
+					reason: fmt.Sprintf("距上次主动开口冷却中（剩余约 %d 分钟）", int(rem.Minutes())+1),
+				}, nil
+			}
+		}
+	}
+	return proactiveGate{
+		topicID:  topicID,
+		mainID:   mainID,
+		today:    today,
+		memories: m.cloneMemoriesLocked(),
+	}, nil
+}
+
+func (m *Manager) recordProactiveSent(today string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cfg.ProactiveDay != today {
+		m.cfg.ProactiveSentToday = 0
+	}
+	m.cfg.ProactiveDay = today
+	m.cfg.ProactiveSentToday++
+	m.cfg.LastProactiveAt = now.UTC().Format(time.RFC3339)
+	m.recordRunProactiveSentLocked()
+	return m.saveConfigLocked()
 }

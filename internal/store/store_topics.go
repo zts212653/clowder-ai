@@ -98,7 +98,7 @@ func scanLightTopics(rows *sql.Rows) ([]Topic, error) {
 // (optionally filtered by keyPrefix), using idx_topics_external_key without unread subqueries.
 func (s *Store) ListKeyedTopics(ctx context.Context, keyPrefix string) ([]Topic, error) {
 	archivedCol := `''`
-	if s.hasTopicArchivedCol.Load() {
+	if s.supportsTopicArchived() {
 		archivedCol = `archived_at`
 	}
 	query := `SELECT id, title, external_key, status_note, ` + archivedCol + `, updated_at, last_activity_at FROM topics WHERE external_key != ''`

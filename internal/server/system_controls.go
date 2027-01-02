@@ -80,15 +80,11 @@ func (s *Server) goBackground(requireLiveCtx bool, fn func(context.Context)) boo
 }
 
 func (s *Server) handoverHook() func(context.Context, HandoverRequest) (HandoverResult, error) {
-	s.lifecycle.handoverMu.RLock()
-	defer s.lifecycle.handoverMu.RUnlock()
-	return s.lifecycle.handoverFn
+	return s.lifecycleHooksSnapshot().handoverFn
 }
 
 func (s *Server) deferRestartHook() func(context.Context, DeferRestartRequest) (DeferRestartResult, error) {
-	s.lifecycle.handoverMu.RLock()
-	defer s.lifecycle.handoverMu.RUnlock()
-	return s.lifecycle.deferRestartFn
+	return s.lifecycleHooksSnapshot().deferRestartFn
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -152,9 +148,7 @@ type SystemOpenResult struct {
 }
 
 func (s *Server) systemDataAndLogPaths() (dataDir, logPath string) {
-	s.diagnostics.feedback.mu.Lock()
-	dbPath := strings.TrimSpace(s.diagnostics.feedback.dataPath)
-	s.diagnostics.feedback.mu.Unlock()
+	dbPath := s.feedbackDataPath()
 	if dbPath == "" {
 		return "", ""
 	}
@@ -186,12 +180,8 @@ func (s *Server) activeWorkingTopicTitles(ctx context.Context) []string {
 func (s *Server) handleGetSystemRuntime(w http.ResponseWriter, r *http.Request) {
 	local := isOwnerControlRequest(r)
 	physicalLocal := isLoopbackRequest(r)
-	s.lifecycle.handoverMu.RLock()
-	hoFn := s.lifecycle.handoverFn
-	deferFn := s.lifecycle.deferRestartFn
-	coldFn := s.lifecycle.coldRestartFn
-	startedAt := s.lifecycle.startedAt
-	s.lifecycle.handoverMu.RUnlock()
+	hooks := s.lifecycleHooksSnapshot()
+	hoFn, deferFn, coldFn, startedAt := hooks.handoverFn, hooks.deferRestartFn, hooks.coldRestartFn, hooks.startedAt
 
 	dataDir, logPath := s.systemDataAndLogPaths()
 	supportsHot := hoFn != nil && handoff.Supported()
@@ -240,12 +230,8 @@ func (s *Server) handleSystemRestart(w http.ResponseWriter, r *http.Request) {
 		reason = "ui manual restart"
 	}
 
-	s.lifecycle.handoverMu.RLock()
-	hoFn := s.lifecycle.handoverFn
-	plannedFn := s.lifecycle.plannedRestartFn
-	deferFn := s.lifecycle.deferRestartFn
-	coldFn := s.lifecycle.coldRestartFn
-	s.lifecycle.handoverMu.RUnlock()
+	hooks := s.lifecycleHooksSnapshot()
+	hoFn, plannedFn, deferFn, coldFn := hooks.handoverFn, hooks.plannedRestartFn, hooks.deferRestartFn, hooks.coldRestartFn
 
 	working := s.activeWorkingTopicTitles(r.Context())
 

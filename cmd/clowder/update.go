@@ -179,8 +179,9 @@ func updateFromGitHubRelease(opts updateOptions, targetBin string, desktopInst *
 	if err != nil {
 		return "", false, err
 	}
+	curVer := currentVersion()
 	if rel == nil {
-		rel, err = updater.FetchReleaseForChannel(opts.APIBase, opts.Repo, opts.Version, version, ch)
+		rel, err = updater.FetchReleaseForChannel(opts.APIBase, opts.Repo, opts.Version, curVer, ch)
 		if err != nil {
 			return "", false, err
 		}
@@ -194,13 +195,13 @@ func updateFromGitHubRelease(opts updateOptions, targetBin string, desktopInst *
 	if opts.Version == "" && ch == updater.ChannelBeta {
 		channelLabel = "，频道：Beta"
 	}
-	sameTag := updater.NormalizeVersionTag(version) == updater.NormalizeVersionTag(tag)
-	if !opts.Force && (sameTag || (opts.Version == "" && !updater.IsNewerVersion(version, tag))) {
-		fmt.Fprintf(out, "没有更新的发布版本（当前：%s，发布版：%s%s%s）\n", version, tag, channelLabel, sourceNote)
+	sameTag := updater.NormalizeVersionTag(curVer) == updater.NormalizeVersionTag(tag)
+	if !opts.Force && (sameTag || (opts.Version == "" && !updater.IsNewerVersion(curVer, tag))) {
+		fmt.Fprintf(out, "没有更新的发布版本（当前：%s，发布版：%s%s%s）\n", curVer, tag, channelLabel, sourceNote)
 		return "", false, nil
 	}
 	if opts.Check {
-		fmt.Fprintf(out, "发现新版本：%s（当前：%s%s%s）\n发布页：%s\n执行 `clowder update` 即可升级。\n", tag, version, channelLabel, sourceNote, rel.HTMLURL)
+		fmt.Fprintf(out, "发现新版本：%s（当前：%s%s%s）\n发布页：%s\n执行 `clowder update` 即可升级。\n", tag, curVer, channelLabel, sourceNote, rel.HTMLURL)
 		return "", false, nil
 	}
 
@@ -208,7 +209,7 @@ func updateFromGitHubRelease(opts updateOptions, targetBin string, desktopInst *
 	defer finishProgress()
 	return updater.UpdateCLIFromGitHubRelease(updater.CLIReleaseOptions{
 		TargetBin:      targetBin,
-		CurrentVersion: version,
+		CurrentVersion: curVer,
 		TargetVersion:  tag,
 		Channel:        ch,
 		Release:        rel,
@@ -232,7 +233,7 @@ func updateFromSource(opts updateOptions, targetBin string, desktopInst *updater
 	}
 	if opts.Check {
 		gitVer := detectGitVersion(repoRoot)
-		fmt.Fprintf(out, "源码仓库：%s\n源码版本：%s（当前二进制：%s）\n", repoRoot, gitVer, version)
+		fmt.Fprintf(out, "源码仓库：%s\n源码版本：%s（当前二进制：%s）\n", repoRoot, gitVer, currentVersion())
 		return "", targetBin, "", false, nil
 	}
 

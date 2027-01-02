@@ -52,8 +52,8 @@ func (e *Engine) LocalActiveSlots() []handoff.ActiveSlot {
 }
 
 func (e *Engine) localActiveSlotsLocked() []handoff.ActiveSlot {
-	out := make([]handoff.ActiveSlot, 0, len(e.slots))
-	for k, s := range e.slots {
+	var out []handoff.ActiveSlot
+	e.forEachSlotLocked(func(k slotKey, s *agentSlot) {
 		if s != nil && s.busy {
 			out = append(out, handoff.ActiveSlot{
 				TopicID:         k.topicID,
@@ -64,7 +64,7 @@ func (e *Engine) localActiveSlotsLocked() []handoff.ActiveSlot {
 				RecentPaths:     slices.Clone(s.recentPaths),
 			})
 		}
-	}
+	})
 	sortActiveSlots(out)
 	return out
 }
@@ -217,11 +217,11 @@ func (e *Engine) activeTopicIDsLocked() []string {
 	e.forEachPendingRestartLocked(func(k slotKey, _ PlannedRestartTurn) {
 		seen[k.topicID] = struct{}{}
 	})
-	for k, s := range e.slots {
+	e.forEachSlotLocked(func(k slotKey, s *agentSlot) {
 		if s != nil && s.busy {
 			seen[k.topicID] = struct{}{}
 		}
-	}
+	})
 	e.forEachRemoteSlotLocked(func(k slotKey, _ []*remoteSlot) {
 		seen[k.topicID] = struct{}{}
 	})
@@ -453,25 +453,68 @@ func (e *Engine) lockRestartDispatch(ctx context.Context, shutdown <-chan struct
 	}
 }
 
-func (e *Engine) withBusySlot(topicID, agentID string, fn func(*agentSlot)) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	s := e.slots[slotKey{topicID: topicID, agentID: agentID}]
-	if s == nil || !s.busy {
-		return false
+func (e *Engine) busySlotLocked(key slotKey) *agentSlot {
+	if s := e.slotLocked(key); s != nil && s.busy {
+		return s
 	}
-	fn(s)
-	return true
+	return nil
 }
 
-func (e *Engine) forEachBusySlot(fn func(slotKey, *agentSlot)) {
+func (e *Engine) activeThread(topicID, agentID, kind string) (string, string) {
+	if topicID == "" || agentID == "" {
+		return "", ""
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for k, s := range e.slots {
-		if s != nil && s.busy {
-			fn(k, s)
-		}
+	if s := e.busySlotLocked(slotKey{topicID: topicID, agentID: agentID}); s != nil && s.thread.kind == kind {
+		return s.thread.deviceID, s.thread.threadID
 	}
+	return "", ""
+}
+
+func (e *Engine) setTurnPing(topicID, agentID, reason string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.busySlotLocked(slotKey{topicID: topicID, agentID: agentID}); s != nil {
+		s.pingReason = reason
+		return s.activeMsgID
+	}
+	return ""
+}
+
+// A deferred card needs a streaming host. An immediately published card
+// also suppresses automatic handoff while a local turn is starting.
+func (e *Engine) markSlotProposedApproval(topicID, agentID string, deferred bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.busySlotLocked(slotKey{topicID: topicID, agentID: agentID}); s != nil && (!deferred || s.activeMsgID != "") {
+		s.proposedApproval = true
+	}
+}
+
+// MarkPeerReplySentOutOfBand prevents the local summary from being sent to the peer a second time.
+func (e *Engine) MarkPeerReplySentOutOfBand(topicID, agentID string) {
+	key := slotKey{topicID: strings.TrimSpace(topicID), agentID: strings.TrimSpace(agentID)}
+	if key.topicID == "" || key.agentID == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.busySlotLocked(key); s != nil {
+		s.peerRepliedOutOfBand = true
+	}
+}
+
+func (e *Engine) activeSegments() []*runSegment {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var segs []*runSegment
+	e.forEachSlotLocked(func(_ slotKey, s *agentSlot) {
+		if s != nil && s.busy && s.activeSeg != nil {
+			segs = append(segs, s.activeSeg)
+		}
+	})
+	return segs
 }
 
 func (e *Engine) topicStopEpochValue(topicID string) uint64 {
@@ -500,7 +543,7 @@ func (e *Engine) activeApprovalHost(topicID, agentID string) (msgID string, defe
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	key := slotKey{topicID: topicID, agentID: agentID}
-	if s := e.slots[key]; s != nil && s.busy && s.activeMsgID != "" {
+	if s := e.busySlotLocked(key); s != nil && s.activeMsgID != "" {
 		return s.activeMsgID, s.active != nil && !s.finalizing && s.effectiveChannel() == store.ChannelPublic
 	}
 	return e.latestPublicRemoteMsgIDLocked(key)
@@ -540,11 +583,11 @@ func (e *Engine) activeAgentsByTopicLocked(publicOnly bool) map[string][]string 
 		}
 		set[agentID] = struct{}{}
 	}
-	for k, s := range e.slots {
+	e.forEachSlotLocked(func(k slotKey, s *agentSlot) {
 		if s.busy && (!publicOnly || s.effectiveChannel() == store.ChannelPublic) {
 			add(k.topicID, k.agentID)
 		}
-	}
+	})
 	e.forEachRemoteSlotLocked(func(k slotKey, list []*remoteSlot) {
 		if !publicOnly || remoteSlotsPublic(list) {
 			add(k.topicID, k.agentID)
@@ -566,9 +609,9 @@ func (e *Engine) ActiveAgentStates(topicID string) map[string]ActiveAgentState {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := map[string]ActiveAgentState{}
-	for k, s := range e.slots {
+	e.forEachSlotLocked(func(k slotKey, s *agentSlot) {
 		if k.topicID != topicID || !s.busy {
-			continue
+			return
 		}
 		st := ActiveAgentState{AgentID: k.agentID, MessageID: s.activeMsgID, Activity: s.lastActivity, StartedAt: s.startedAt}
 		if !s.lastEventAt.IsZero() {
@@ -576,6 +619,36 @@ func (e *Engine) ActiveAgentStates(topicID string) map[string]ActiveAgentState {
 			st.LastEventAt = &ts
 		}
 		out[k.agentID] = st
-	}
+	})
 	return out
+}
+
+func (e *Engine) snapshotActiveByTopic() map[string][]slotActivitySnapshot {
+	var byTopic map[string][]slotActivitySnapshot
+	e.mu.Lock()
+	e.forEachSlotLocked(func(k slotKey, s *agentSlot) {
+		if s == nil || !s.busy {
+			return
+		}
+		if byTopic == nil {
+			byTopic = map[string][]slotActivitySnapshot{}
+		}
+		byTopic[k.topicID] = append(byTopic[k.topicID], slotActivitySnapshot{
+			agentID:     k.agentID,
+			channel:     s.effectiveChannel(),
+			activity:    s.lastActivity,
+			recentTools: slices.Clone(s.recentTools),
+			recentPaths: slices.Clone(s.recentPaths),
+			liveTail:    s.liveTail,
+			startedAt:   s.startedAt,
+			lastEventAt: s.lastEventAt,
+		})
+	})
+	e.mu.Unlock()
+	for tid := range byTopic {
+		sort.Slice(byTopic[tid], func(i, j int) bool {
+			return byTopic[tid][i].agentID < byTopic[tid][j].agentID
+		})
+	}
+	return byTopic
 }

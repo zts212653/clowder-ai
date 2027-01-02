@@ -57,20 +57,11 @@ func (m *Manager) GetAccountView(ctx context.Context, accountID string) (Account
 			Active:   k.Active,
 		}, true
 	}
-	var view AccountView
-	var found bool
-	_ = m.withLiveVault(ctx, func(v *VaultFile, liveIDs map[string]string, _ *[]SwitchEvent, changed bool) error {
-		if changed {
-			_ = m.writeVaultLocked(*v)
-		}
-		if idx := findAccountIndex(v.Accounts, accountID, ""); idx >= 0 {
-			acc := v.Accounts[idx]
-			view = toAccountView(acc, liveIDs[acc.Adapter] == acc.ID, m.quotaFor(acc.ID))
-			found = true
-		}
-		return nil
-	})
-	return view, found
+	acc, active, ok := m.syncLiveAccount(ctx, accountID, "")
+	if !ok {
+		return AccountView{}, false
+	}
+	return toAccountView(acc, active, m.quotaFor(acc.ID)), true
 }
 
 // accountProfileDir returns the deterministic persistent directory
@@ -170,27 +161,14 @@ func (m *Manager) prepareAccountRuntimeForAccount(ctx context.Context, drv Accou
 }
 
 func (m *Manager) resolveRuntimeAccount(ctx context.Context, adp, accountID string) (Account, string, error) {
-	var acc Account
-	var profileDir string
-	err := m.withLiveVault(ctx, func(v *VaultFile, _ map[string]string, _ *[]SwitchEvent, changed bool) error {
-		if changed {
-			_ = m.writeVaultLocked(*v)
-		}
-		idx := findAccountIndex(v.Accounts, accountID, adp)
-		if idx < 0 {
-			return fmt.Errorf("成员绑定的账号 %q 不存在或已移除，请在「设置 → 团队成员」重新选择账号", accountID)
-		}
-		acc = v.Accounts[idx]
-		if acc.Lapsed != "" {
-			return fmt.Errorf("成员绑定的账号「%s」已失效（%s），请先在「设置 → 账号」重新登录", acc.DisplayAlias(), acc.Lapsed)
-		}
-		profileDir = m.accountProfileDir(adp, acc.ID)
-		return nil
-	})
-	if err != nil {
-		return Account{}, "", err
+	acc, _, ok := m.syncLiveAccount(ctx, accountID, adp)
+	if !ok {
+		return Account{}, "", fmt.Errorf("成员绑定的账号 %q 不存在或已移除，请在「设置 → 团队成员」重新选择账号", accountID)
 	}
-	return acc, profileDir, nil
+	if acc.Lapsed != "" {
+		return Account{}, "", fmt.Errorf("成员绑定的账号「%s」已失效（%s），请先在「设置 → 账号」重新登录", acc.DisplayAlias(), acc.Lapsed)
+	}
+	return acc, m.accountProfileDir(adp, acc.ID), nil
 }
 
 func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID, profileDir string, batch *profileBatch, syncBack func(context.Context) (json.RawMessage, json.RawMessage, bool)) {
@@ -203,34 +181,18 @@ func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID, profileD
 	if !updated || len(bytes.TrimSpace(newAuth)) == 0 {
 		return
 	}
-	var latest Account
-	var batchAuth json.RawMessage
-	var synced bool
-	m.withVaultLock(func() {
-		v2 := m.readVaultLocked()
-		j := findAccountIndex(v2.Accounts, accID, adp)
-		var active bool
-		batchAuth, active = m.activeProfileBatchAuth(profileDir, batch)
-		if j < 0 || !active || !jsonRawEqual(v2.Accounts[j].Auth, batchAuth) {
-			return
-		}
-		if jsonRawEqual(newAuth, v2.Accounts[j].Auth) && (len(bytes.TrimSpace(newProf)) == 0 || jsonRawEqual(newProf, v2.Accounts[j].Profile)) {
-			return
-		}
-		v2.Accounts[j].Auth = cloneRaw(newAuth)
-		if len(bytes.TrimSpace(newProf)) > 0 {
-			v2.Accounts[j].Profile = cloneRaw(newProf)
-		}
-		v2.Accounts[j].UpdatedAt = time.Now().UTC()
-		if m.writeVaultLocked(v2) == nil {
-			m.updateProfileBatchAuth(profileDir, batch, newAuth)
-		}
-		latest = v2.Accounts[j]
-		synced = true
-	})
-	if synced {
-		_, _ = m.syncHostCredentialIfActive(syncCtx, drv, latest, batchAuth, false)
+	batchAuth, active := m.activeProfileBatchAuth(profileDir, batch)
+	if !active {
+		return
 	}
+	latest, wrote, ok := m.persistRefreshedAccountAuth(adp, accID, batchAuth, newAuth, newProf)
+	if !ok {
+		return
+	}
+	if wrote {
+		m.updateProfileBatchAuth(profileDir, batch, newAuth)
+	}
+	_, _ = m.syncHostCredentialIfActive(syncCtx, drv, latest, batchAuth, false)
 }
 
 // PrepareDefaultIsolatedRuntime returns an isolated config-home runtime for an unbound

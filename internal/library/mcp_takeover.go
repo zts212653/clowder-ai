@@ -19,60 +19,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// CleanupBuiltinMCPResidual backs up each affected agent config file and removes
-// only authentic Clowder built-in MCP residual entries matching name.
-// Each file and entry is verified independently so third-party servers reusing
-// the same name (or entries in secondary DSH profiles) are never deleted.
-func (m *Manager) CleanupBuiltinMCPResidual(name string) (MCPCleanupResult, error) {
-	name = strings.TrimSpace(name)
-	if !isBuiltinMCPName(name) {
-		return MCPCleanupResult{}, fmt.Errorf("%q is not a built-in Clowder MCP server", name)
-	}
-
-	var res MCPCleanupResult
-	err := m.withLockedLibrary(func(lib *Library, _ bool) error {
-		if slices.ContainsFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name }) {
-			return fmt.Errorf("built-in Clowder MCP %q is already registered in library; uninstall it instead", name)
-		}
-		var appliedChanged bool
-		res, appliedChanged = m.cleanupMCPResidualLocked(lib, name, true)
-		if appliedChanged {
-			return m.saveLocked(lib)
-		}
-		return nil
-	})
-	return res, err
-}
-
-// CleanupLibraryMCP backs up each user-level agent config file and removes entries
-// matching a disabled library MCP server name. Parse/read errors are reported in Failed.
-func (m *Manager) CleanupLibraryMCP(name string) (MCPCleanupResult, error) {
-	name = strings.TrimSpace(name)
-	var res MCPCleanupResult
-	err := m.withLockedLibrary(func(lib *Library, _ bool) error {
-		idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
-		if idx < 0 {
-			return fmt.Errorf("MCP server %q not found", name)
-		}
-		if !lib.MCP[idx].Disabled {
-			return fmt.Errorf("disable MCP server %q before cleaning external configs", name)
-		}
-		var appliedChanged bool
-		res, appliedChanged = m.cleanupLibraryMCPLocked(lib, lib.MCP[idx])
-		if appliedChanged {
-			return m.saveLocked(lib)
-		}
-		return nil
-	})
-	return res, err
-}
-
-func (m *Manager) cleanupLibraryMCPLocked(lib *Library, srv MCPServer) (MCPCleanupResult, bool) {
-	return m.cleanupMCPResidualLocked(lib, srv.Name, false)
-}
-
-func (m *Manager) cleanupMCPResidualLocked(lib *Library, name string, builtinOnly bool) (MCPCleanupResult, bool) {
-	builtinOnly = builtinOnly || isBuiltinMCPName(name)
+func (m *Manager) cleanupMCPResidualLocked(lib *Library, name string) (MCPCleanupResult, error) {
+	builtinOnly := isBuiltinMCPName(name)
 	res := MCPCleanupResult{Name: name, Sync: SyncResult{SyncedAt: time.Now().UTC()}}
 	backupRoot := m.backupRootDir()
 	appliedChanged := false
@@ -127,48 +75,13 @@ func (m *Manager) cleanupMCPResidualLocked(lib *Library, name string, builtinOnl
 	sort.Strings(res.Removed)
 	sort.Strings(res.BackupPaths)
 	m.mergeScopedProblemsLocked(touchedScopes, "mcp", name, res.Sync.Problems)
-	return res, appliedChanged
+	if appliedChanged {
+		return res, m.saveLocked(lib)
+	}
+	return res, nil
 }
 
-// TakeoverDiscoveredMCP imports an unregistered discovered external MCP server
-// directly from sourceAgentID's config file on disk (so literal env/header secrets
-// never pass through the browser) and writes it only to targetAgents after backing
-// up each file. When variantID is provided, the server re-reads disk and requires
-// an exact fingerprint match before taking over. Already-registered library entries
-// are rejected (diff view is read-only).
-func (m *Manager) TakeoverDiscoveredMCP(name, sourceAgentID, variantID string, targetAgents []string) (MCPTakeoverResult, error) {
-	name = strings.TrimSpace(name)
-	sourceAgentID = strings.TrimSpace(sourceAgentID)
-	variantID = strings.TrimSpace(variantID)
-	if err := validateServerName(name); err != nil {
-		return MCPTakeoverResult{}, err
-	}
-	if sourceAgentID == "" {
-		return MCPTakeoverResult{}, errors.New("sourceAgentId is required")
-	}
-	selected := uniqueSortedStrings(targetAgents)
-	if len(selected) == 0 {
-		return MCPTakeoverResult{}, errors.New("at least one target agent must be selected")
-	}
-
-	res, err := m.takeoverDiscoveredMCPLocked(name, sourceAgentID, variantID, selected)
-	if err == nil {
-		m.notifyRouterChanged()
-	}
-	return res, err
-}
-
-func (m *Manager) takeoverDiscoveredMCPLocked(name, sourceAgentID, variantID string, selected []string) (MCPTakeoverResult, error) {
-	var res MCPTakeoverResult
-	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
-		var tErr error
-		res, tErr = m.takeoverDiscoveredMCPWithLib(lib, isFresh, name, sourceAgentID, variantID, selected)
-		return tErr
-	})
-	return res, err
-}
-
-func (m *Manager) takeoverDiscoveredMCPWithLib(lib *Library, isFresh bool, name, sourceAgentID, variantID string, selected []string) (MCPTakeoverResult, error) {
+func (m *Manager) takeoverDiscoveredMCPLocked(lib *Library, isFresh bool, name, sourceAgentID, variantID string, selected []string) (MCPTakeoverResult, error) {
 	if slices.ContainsFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name }) {
 		return MCPTakeoverResult{}, fmt.Errorf("MCP server %q already exists in library; local diff view is read-only", name)
 	}

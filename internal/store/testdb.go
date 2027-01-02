@@ -76,13 +76,7 @@ func OpenTest(dbPath string) (*Store, error) {
 	}
 	s.db = db
 	if fresh {
-		s.hasStreamRevCol = true
-		s.hasQuoteCol = true
-		s.hasQueueQuoteCol = true
-		s.hasTitleHistoryCol.Store(true)
-		s.hasTopicArchivedCol.Store(true)
-		s.hasProjectPathKeyCol.Store(true)
-		s.hasAttachmentsCol.Store(true)
+		s.markAllSchemaCapabilitiesPresent()
 	} else {
 		s.initSchemaCapabilities()
 	}

@@ -378,34 +378,6 @@ func listSkillPreviewFiles(root string) []string {
 	return files
 }
 
-// TakeoverDiscoveredSkill imports an unregistered external skill directory from sourceAgent
-// (verifying variantID against a fresh uncached disk scan), validates every selected target
-// belongs to the discovered scope and is within comparison limits, reuses takeoverSkillGroup
-// for lossless backup + atomic swap, and rolls back on library.json save failure.
-func (m *Manager) TakeoverDiscoveredSkill(name, sourceAgent, variantID string, targetAgents []string) (SkillTakeoverResult, error) {
-	name = strings.TrimSpace(name)
-	sourceAgent = strings.TrimSpace(sourceAgent)
-	variantID = strings.TrimSpace(variantID)
-	if err := validateSkillName(name); err != nil {
-		return SkillTakeoverResult{}, err
-	}
-	if sourceAgent == "" || variantID == "" {
-		return SkillTakeoverResult{}, errors.New("sourceAgent and variantId are required")
-	}
-	selected := uniqueSortedStrings(targetAgents)
-	if len(selected) == 0 {
-		return SkillTakeoverResult{}, errors.New("at least one target agent must be selected")
-	}
-
-	var res SkillTakeoverResult
-	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
-		var tErr error
-		res, tErr = m.takeoverDiscoveredSkillLocked(lib, isFresh, name, sourceAgent, variantID, selected)
-		return tErr
-	})
-	return res, err
-}
-
 func (m *Manager) takeoverDiscoveredSkillLocked(lib *Library, isFresh bool, name, sourceAgent, variantID string, selected []string) (SkillTakeoverResult, error) {
 	if slices.ContainsFunc(lib.Skills, func(s Skill) bool { return s.Name == name }) {
 		return SkillTakeoverResult{}, fmt.Errorf("skill %q already exists in library; local diff view is read-only", name)
@@ -468,10 +440,11 @@ func (m *Manager) takeoverDiscoveredSkillLocked(lib *Library, isFresh bool, name
 	}
 	copyMode := lib.SkillMode == "copy"
 	backupRoot := m.backupRootDir()
+	round := m.newSyncRound()
 	var backedUp []*SkillBackup
 
 	for _, g := range targetGroups {
-		backup, prob := m.takeoverSkillGroup(g, name, libDst, backupRoot, copyMode)
+		backup, prob := round.takeoverSkillGroup(g, name, libDst, backupRoot, copyMode)
 		if prob != nil {
 			if res.Failed == nil {
 				res.Failed = map[string]string{}

@@ -259,7 +259,8 @@ func TestOpenCodeGoProbeRespectsCallerCancellationDuringDrain(t *testing.T) {
 	t.Parallel()
 	m, _ := newIsolatedProviderManager(t)
 	ctx := context.Background()
-	if _, err := m.CreateProvider(ctx, CreateAPIProviderRequest{Preset: "opencode-go", APIKey: "oc_sk_0123456789"}); err != nil {
+	p, err := m.CreateProvider(ctx, CreateAPIProviderRequest{Preset: "opencode-go", APIKey: "oc_sk_0123456789"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	started := make(chan struct{})
@@ -294,4 +295,7 @@ func TestOpenCodeGoProbeRespectsCallerCancellationDuringDrain(t *testing.T) {
 		t.Fatal("ProbeBoundOpenCodeGo ignored caller cancellation and blocked drain")
 	}
 	m.Close()
+	if _, err := m.ProbeProviderKey(ctx, p.ID, p.Keys[0].ID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("new provider probe after close: %v", err)
+	}
 }

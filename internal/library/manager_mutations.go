@@ -3,7 +3,6 @@ package library
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -278,47 +277,9 @@ func (m *Manager) UpsertBuiltinMCP(srv MCPServer) (SyncResult, error) {
 }
 
 func (m *Manager) upsertMCP(srv MCPServer, builtin bool) (SyncResult, error) {
-	srv.Name = strings.TrimSpace(srv.Name)
-	if err := validateServerName(srv.Name); err != nil {
-		return SyncResult{}, err
-	}
-	if err := store.CheckMaxRunes("note", srv.Note, store.MaxSummaryRunes); err != nil {
-		return SyncResult{}, err
-	}
-	if err := store.CheckMaxRunes("command", srv.Command, store.MaxSummaryRunes); err != nil {
-		return SyncResult{}, err
-	}
-	if err := store.CheckMaxRunes("url", srv.URL, store.MaxSummaryRunes); err != nil {
-		return SyncResult{}, err
-	}
-	transport, err := parseTransport(srv)
+	var err error
+	srv, err = prepareMCPServerForUpsert(srv)
 	if err != nil {
-		return SyncResult{}, err
-	}
-	srv.Transport = transport
-	if srv.Remote() {
-		srv.URL = strings.TrimSpace(srv.URL)
-		if err := validateMCPURL(srv.URL); err != nil {
-			return SyncResult{}, err
-		}
-		srv.Command = ""
-		srv.Args = nil
-		srv.Env = nil
-	} else {
-		srv.Command = strings.TrimSpace(srv.Command)
-		if srv.Command == "" {
-			return SyncResult{}, errors.New("command is required for stdio MCP server")
-		}
-		srv.URL = ""
-		srv.Headers = nil
-	}
-	if normRoute, err := NormalizeRouteMode(srv.RouteMode); err != nil {
-		return SyncResult{}, err
-	} else {
-		srv.RouteMode = normRoute
-	}
-	srv.Agents = resourceAgents(srv.Agents, srv.AllAgents)
-	if err := rejectRedactedPlaceholders(srv); err != nil {
 		return SyncResult{}, err
 	}
 
@@ -373,31 +334,33 @@ func (m *Manager) SetMCPAgents(name string, agents []string, all bool) (SyncResu
 	return res, err
 }
 
-func (m *Manager) mutateMCPWithCleanup(name string, cleanup bool, mutate func(*Library) error) (SyncResult, error) {
-	var cleanRes *MCPCleanupResult
-	if cleanup {
-		err := m.withLockedLibrary(func(lib *Library, _ bool) error {
-			idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
-			if idx < 0 {
-				return fmt.Errorf("MCP server %q not found", name)
-			}
-			cr, changed := m.cleanupLibraryMCPLocked(lib, lib.MCP[idx])
-			cleanRes = &cr
-			if changed {
-				return m.saveLocked(lib)
-			}
-			return nil
-		})
-		if err != nil {
-			return SyncResult{Cleanup: cleanRes}, err
+func (m *Manager) mutateMCPWithCleanup(name string, cleanup bool, mutate func(*Library, int)) (SyncResult, error) {
+	// Use one library snapshot: cleanup must not race a replacement of the same name.
+	var res SyncResult
+	var cleaned *MCPCleanupResult
+	err := m.withLockedLibrary(func(lib *Library, fresh bool) error {
+		idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
+		if idx < 0 {
+			return fmt.Errorf("MCP server %q not found", name)
 		}
-		if len(cleanRes.Failed) > 0 {
-			return SyncResult{SyncedAt: cleanRes.Sync.SyncedAt, Changed: cleanRes.Sync.Changed, Problems: cleanRes.Sync.Problems, Cleanup: cleanRes}, nil
+		if cleanup {
+			cr, err := m.cleanupMCPResidualLocked(lib, name)
+			cleaned = &cr
+			if err != nil {
+				return err
+			}
+			if len(cr.Failed) > 0 {
+				res = cr.Sync
+				return nil
+			}
 		}
-	}
-	res, err := m.mutateAndSync(syncMCPOnly, mutate)
-	res.Cleanup = cleanRes
-	if err == nil {
+		mutate(lib, idx)
+		var err error
+		res, err = m.saveAndSyncLocked(lib, fresh, syncMCPOnly)
+		return err
+	})
+	res.Cleanup = cleaned
+	if err == nil && (cleaned == nil || len(cleaned.Failed) == 0) {
 		m.notifyRouterChanged()
 	}
 	return res, err
@@ -405,145 +368,197 @@ func (m *Manager) mutateMCPWithCleanup(name string, cleanup bool, mutate func(*L
 
 func (m *Manager) ToggleMCP(name string, enabled bool, cleanupExternal ...bool) (SyncResult, error) {
 	wantCleanup := !enabled && len(cleanupExternal) > 0 && cleanupExternal[0]
-	return m.mutateMCPWithCleanup(name, wantCleanup, func(lib *Library) error {
-		for i := range lib.MCP {
-			if lib.MCP[i].Name != name {
-				continue
+	return m.mutateMCPWithCleanup(name, wantCleanup, func(lib *Library, idx int) {
+		s := &lib.MCP[idx]
+		if enabled {
+			if !s.AllAgents && len(s.Agents) == 0 && len(s.PausedAgents) > 0 {
+				s.Agents = slices.Clone(s.PausedAgents)
 			}
-			s := &lib.MCP[i]
-			if !enabled {
-				if !s.Disabled {
-					s.PausedAgents = append([]string(nil), s.Agents...)
-					s.Disabled = true
-				}
-			} else {
-				s.Disabled = false
-				if !s.AllAgents && len(s.Agents) == 0 && len(s.PausedAgents) > 0 {
-					s.Agents = append([]string(nil), s.PausedAgents...)
-				}
-				s.PausedAgents = nil
-			}
-			return nil
+			s.PausedAgents = nil
+		} else if !s.Disabled {
+			s.PausedAgents = slices.Clone(s.Agents)
 		}
-		return fmt.Errorf("MCP server %q not found", name)
+		s.Disabled = !enabled
 	})
 }
 
 func (m *Manager) DeleteMCP(name string, cleanupExternal ...bool) (SyncResult, error) {
 	wantCleanup := len(cleanupExternal) > 0 && cleanupExternal[0]
-	return m.mutateMCPWithCleanup(name, wantCleanup, func(lib *Library) error {
-		idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
-		if idx < 0 {
-			return fmt.Errorf("MCP server %q not found", name)
-		}
+	return m.mutateMCPWithCleanup(name, wantCleanup, func(lib *Library, idx int) {
 		lib.MCP = slices.Delete(lib.MCP, idx, idx+1)
 		for _, p := range lib.Projects {
 			delete(p.Servers, name)
 		}
-		return nil
 	})
 }
 
-// ============================================================================
-// Skills Mutations
-// ============================================================================
-
-func (m *Manager) SetSkillAgents(name string, agents []string, all bool) (SyncResult, error) {
-	cleaned := resourceAgents(agents, all)
-	return m.mutateAndSync(syncGlobalSkills(name), func(lib *Library) error {
-		for i := range lib.Skills {
-			if lib.Skills[i].Name == name {
-				lib.Skills[i].AllAgents = all
-				lib.Skills[i].Agents = cleaned
-				return nil
-			}
-		}
-		return fmt.Errorf("skill %q not found", name)
-	})
-}
-
-func (m *Manager) SetSkillMode(mode string) (SyncResult, error) {
-	if mode != "link" && mode != "copy" {
-		return SyncResult{}, fmt.Errorf("invalid skill mode %q (expected link or copy)", mode)
+// CleanupBuiltinMCPResidual backs up each affected agent config file and removes
+// only authentic Clowder built-in MCP residual entries matching name.
+// Each file and entry is verified independently so third-party servers reusing
+// the same name (or entries in secondary DSH profiles) are never deleted.
+func (m *Manager) CleanupBuiltinMCPResidual(name string) (MCPCleanupResult, error) {
+	name = strings.TrimSpace(name)
+	if !isBuiltinMCPName(name) {
+		return MCPCleanupResult{}, fmt.Errorf("%q is not a built-in Clowder MCP server", name)
 	}
-	return m.mutateAndSync(syncOptions{skipInstr: true, skipMCP: true}, func(lib *Library) error {
-		lib.SkillMode = mode
-		return nil
-	})
+	return m.cleanupMCP(name, true)
 }
 
-func (m *Manager) DeleteSkill(name string, noBackup bool) (SyncResult, error) {
-	return m.mutateAndSync(syncSkillsScope(name), func(lib *Library) error {
-		idx := -1
-		for i, s := range lib.Skills {
-			if s.Name == name {
-				idx = i
+// CleanupLibraryMCP backs up each user-level agent config file and removes entries
+// matching a disabled library MCP server name. Parse/read errors are reported in Failed.
+func (m *Manager) CleanupLibraryMCP(name string) (MCPCleanupResult, error) {
+	return m.cleanupMCP(strings.TrimSpace(name), false)
+}
+
+func (m *Manager) cleanupMCP(name string, unregisteredBuiltin bool) (MCPCleanupResult, error) {
+	var res MCPCleanupResult
+	err := m.withLockedLibrary(func(lib *Library, _ bool) error {
+		idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
+		if unregisteredBuiltin {
+			if idx >= 0 {
+				return fmt.Errorf("built-in Clowder MCP %q is already registered in library; uninstall it instead", name)
+			}
+		} else if idx < 0 {
+			return fmt.Errorf("MCP server %q not found", name)
+		} else if !lib.MCP[idx].Disabled {
+			return fmt.Errorf("disable MCP server %q before cleaning external configs", name)
+		}
+		var cerr error
+		res, cerr = m.cleanupMCPResidualLocked(lib, name)
+		return cerr
+	})
+	return res, err
+}
+
+// TakeoverDiscoveredMCP imports an unregistered discovered external MCP server
+// directly from sourceAgentID's config file on disk (so literal env/header secrets
+// never pass through the browser) and writes it only to targetAgents after backing
+// up each file. When variantID is provided, the server re-reads disk and requires
+// an exact fingerprint match before taking over. Already-registered library entries
+// are rejected (diff view is read-only).
+func (m *Manager) TakeoverDiscoveredMCP(name, sourceAgentID, variantID string, targetAgents []string) (MCPTakeoverResult, error) {
+	name = strings.TrimSpace(name)
+	sourceAgentID = strings.TrimSpace(sourceAgentID)
+	variantID = strings.TrimSpace(variantID)
+	if err := validateServerName(name); err != nil {
+		return MCPTakeoverResult{}, err
+	}
+	if sourceAgentID == "" {
+		return MCPTakeoverResult{}, errors.New("sourceAgentId is required")
+	}
+	selected := uniqueSortedStrings(targetAgents)
+	if len(selected) == 0 {
+		return MCPTakeoverResult{}, errors.New("at least one target agent must be selected")
+	}
+
+	var res MCPTakeoverResult
+	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
+		var terr error
+		res, terr = m.takeoverDiscoveredMCPLocked(lib, isFresh, name, sourceAgentID, variantID, selected)
+		return terr
+	})
+	if err == nil {
+		m.notifyRouterChanged()
+	}
+	return res, err
+}
+
+// SetMCPRouter toggles the global MCP Router master switch and re-syncs all installed agents.
+func (m *Manager) SetMCPRouter(enabled bool) (SyncResult, error) {
+	res, err := m.mutateAndSync(syncMCPOnly, func(lib *Library) error {
+		lib.MCPRouter = enabled
+		return nil
+	})
+	if err == nil {
+		m.notifyRouterChanged()
+	}
+	return res, err
+}
+
+// SetMCPRouterServerMode switches one library MCP server between "router" and "direct".
+func (m *Manager) SetMCPRouterServerMode(name, mode string) (SyncResult, error) {
+	norm, err := NormalizeRouteMode(mode)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	if norm == "" {
+		norm = RouteModeRouter
+	}
+	res, err := m.mutateAndSync(syncMCPOnly, func(lib *Library) error {
+		for i := range lib.MCP {
+			if lib.MCP[i].Name != name {
+				continue
+			}
+			if norm == RouteModeRouter && IsRouterSelfServer(lib.MCP[i]) {
+				return fmt.Errorf("MCP server %q cannot be routed into itself", name)
+			}
+			if norm == RouteModeRouter && lib.MCP[i].isContextBuiltin() {
+				return fmt.Errorf("MCP server %q requires direct session context", name)
+			}
+			lib.MCP[i].RouteMode = norm
+			return nil
+		}
+		return fmt.Errorf("MCP server %q not found", name)
+	})
+	if err == nil {
+		m.notifyRouterChanged()
+	}
+	return res, err
+}
+
+// SetMCPRouterAgentMode sets a per-agent router policy ("ondemand", "passthrough", "direct", or "" for default).
+// Twin targets sharing the same config file (e.g. agy & antigravity) are updated together.
+func (m *Manager) SetMCPRouterAgentMode(agentID, mode string) (SyncResult, error) {
+	agentID = strings.ToLower(strings.TrimSpace(agentID))
+	if agentID == "" {
+		return SyncResult{}, fmt.Errorf("agent id is required")
+	}
+	norm, err := NormalizeAgentRouterMode(mode)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	res, err := m.mutateAndSync(syncMCPOnly, func(lib *Library) error {
+		targets := m.targets()
+		ids := []string{agentID}
+		for _, t := range targets {
+			if t.ID == agentID {
+				ids = append(ids, t.SameAs...)
 				break
 			}
 		}
-		if idx < 0 {
-			return fmt.Errorf("skill %q not found", name)
+		if lib.MCPRouterAgents == nil {
+			lib.MCPRouterAgents = map[string]string{}
 		}
-		src := m.skillPath(name)
-		if !noBackup {
-			_ = m.backupDir(src, "skills", name)
-		}
-		removeAll := m.removeAllFn
-		if removeAll == nil {
-			removeAll = procutil.RemoveAll
-		}
-		if err := removeAll(src); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove skill %q: %w", name, err)
-		}
-		lib.Skills = slices.Delete(lib.Skills, idx, idx+1)
-		for _, p := range lib.Projects {
-			delete(p.Skills, name)
+		for _, id := range ids {
+			if norm == "" {
+				delete(lib.MCPRouterAgents, id)
+			} else {
+				lib.MCPRouterAgents[id] = norm
+			}
 		}
 		return nil
 	})
+	if err == nil {
+		m.notifyRouterChanged()
+	}
+	return res, err
 }
 
-func (m *Manager) ReadSkillContent(name string) (string, error) {
-	if err := validateSkillName(name); err != nil {
-		return "", err
+// ResetMCPRouterAgentModes clears all per-agent overrides back to smart defaults.
+func (m *Manager) ResetMCPRouterAgentModes() (SyncResult, error) {
+	res, err := m.mutateAndSync(syncMCPOnly, func(lib *Library) error {
+		lib.MCPRouterAgents = nil
+		return nil
+	})
+	if err == nil {
+		m.notifyRouterChanged()
 	}
-	b, err := os.ReadFile(filepath.Join(m.skillPath(name), "SKILL.md"))
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
+	return res, err
 }
 
 // ============================================================================
 // Project Mutations
 // ============================================================================
-
-var libraryPathStat = os.Stat
-
-func validateLibraryProjectDir(dir, homeDir string) (string, error) {
-	res, err := procutil.ValidateLocalDir(dir, procutil.LocalDirOptions{
-		ExpandHome:    true,
-		HomeDir:       homeDir,
-		AllowRelative: true,
-		Stat:          libraryPathStat,
-	})
-	if err != nil {
-		trimmed := strings.TrimSpace(dir)
-		switch {
-		case errors.Is(err, procutil.ErrPathEmpty):
-			return "", errors.New("project directory is required")
-		case errors.Is(err, procutil.ErrPathUNCOrDevice):
-			return "", fmt.Errorf("UNC, device, and remote file:// paths are not supported: %s", trimmed)
-		case errors.Is(err, procutil.ErrPathIsRoot):
-			return "", fmt.Errorf("cannot register filesystem or drive root as a project: %s", trimmed)
-		case errors.Is(err, procutil.ErrPathNotDir), errors.Is(err, os.ErrNotExist):
-			return "", fmt.Errorf("directory %q does not exist", expandHome(trimmed, homeDir))
-		default:
-			return "", err
-		}
-	}
-	return res.Path, nil
-}
 
 func (m *Manager) AddProject(dir string) (*Project, SyncResult, error) {
 	abs, err := validateLibraryProjectDir(dir, m.homeDir)
@@ -669,18 +684,73 @@ func (m *Manager) SetProjectMCP(dir, serverName string, agents []string) (SyncRe
 	})
 }
 
-func findOrAddProject(lib *Library, absDir string) *Project {
-	absDir = filepath.Clean(absDir)
-	for _, p := range lib.Projects {
-		if sameCanonicalProjectPath(p.Dir, absDir) {
-			return p
+// ============================================================================
+// Import & Plugin Resource Sync Mutations
+// ============================================================================
+
+// ImportFromMagpie imports instructions, MCP servers, skills, projects, and applied ownership
+// from a Magpie config directory (defaults to ~/.config/magpie).
+// When takeover is true (and dryRun is false), immediately runs Sync() to replace Magpie markers/symlinks.
+func (m *Manager) ImportFromMagpie(sourceDir string, dryRun, takeover bool) (ImportMagpieResult, error) {
+	plan, res, err := m.prepareMagpieImport(sourceDir, dryRun)
+	if err != nil || dryRun {
+		return res, err
+	}
+	err = m.withLockedLibrary(func(lib *Library, _ bool) error {
+		return m.applyMagpieImportLocked(lib, plan, takeover, &res)
+	})
+	return res, err
+}
+
+// SyncPluginResources reconciles all plugin-owned skills and MCP servers in the native
+// library in a single atomic pass. User-owned items (PluginID == "") are never overwritten,
+// unchanged plugin items are a fast no-op, and items from disabled or uninstalled plugins
+// are removed and withdrawn from all synced agents.
+func (m *Manager) SyncPluginResources(desired PluginBundledResources) (SyncResult, error) {
+	desiredSkills := indexValidPluginSkills(desired.Skills)
+	desiredMCP := indexValidPluginMCP(desired.MCPServers)
+
+	var (
+		res        SyncResult
+		mcpChanged bool
+		noChange   bool
+	)
+	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
+		changedSkills, err := m.reconcilePluginSkillsLocked(lib, desiredSkills)
+		if err != nil {
+			return err
 		}
+		mcpChanged = reconcilePluginMCPLocked(lib, desiredMCP)
+		if len(changedSkills) == 0 && !mcpChanged {
+			noChange = true
+			return nil
+		}
+		if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
+			return err
+		}
+		res = m.newSyncRound().syncWithOptions(lib, m.targets(), syncOptions{
+			skipInstr:  true,
+			skipMCP:    !mcpChanged,
+			skipSkills: len(changedSkills) == 0,
+			skillNames: changedSkills,
+		})
+		return m.saveLocked(lib)
+	})
+	if err != nil {
+		return res, err
 	}
-	p := &Project{
-		Dir:     absDir,
-		Skills:  map[string][]string{},
-		Servers: map[string][]string{},
+	if noChange {
+		_, backfillRes, backfillErr := m.SyncIfMissingForAllAgents()
+		return backfillRes, backfillErr
 	}
-	lib.Projects = append(lib.Projects, p)
-	return p
+	if mcpChanged {
+		m.notifyRouterChanged()
+	}
+	if _, backfillRes, backfillErr := m.SyncIfMissingForAllAgents(); backfillErr != nil {
+		return res, backfillErr
+	} else {
+		res.Changed += backfillRes.Changed
+		res.Problems = append(res.Problems, backfillRes.Problems...)
+	}
+	return res, nil
 }

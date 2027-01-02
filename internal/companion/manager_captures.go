@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -19,6 +20,167 @@ var (
 	ErrCaptureQueueFull = fmt.Errorf("待消化见闻队列已满（%d 条），请先整理或清理后再添加", MaxCaptureCount)
 )
 
+type captureStore struct {
+	mu     sync.Mutex
+	path   string
+	loaded bool
+	items  []Capture
+}
+
+func newCaptureStore(path string) *captureStore {
+	return &captureStore{path: path}
+}
+
+func (s *captureStore) loadLocked() {
+	if s.loaded {
+		return
+	}
+	s.items = loadJSONFile(s.path, []Capture{})
+	for i := range s.items {
+		if s.items[i].Status != "digested" {
+			s.items[i].Status = "pending"
+		}
+	}
+	s.loaded = true
+}
+
+func (s *captureStore) add(capItem Capture, now time.Time) (Capture, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	for _, existing := range s.items {
+		if existing.Status != "pending" {
+			continue
+		}
+		if existing.URL == capItem.URL && existing.Title == capItem.Title &&
+			existing.Selection == capItem.Selection && existing.Excerpt == capItem.Excerpt &&
+			existing.Note == capItem.Note {
+			if prevAt, pErr := time.Parse(time.RFC3339, existing.CreatedAt); pErr == nil && now.Sub(prevAt) <= captureDedupeWindow {
+				return existing, true, nil
+			}
+		}
+	}
+
+	next := make([]Capture, 0, len(s.items)+1)
+	next = append(next, capItem)
+	next = append(next, s.items...)
+	if err := trimCapturesDigestedOnly(&next, MaxCaptureCount); err != nil {
+		return Capture{}, false, err
+	}
+	if err := commitJSON(s.path, &s.items, next); err != nil {
+		return Capture{}, false, err
+	}
+	return capItem, false, nil
+}
+
+func (s *captureStore) list(status string, limit int) []Capture {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	out := make([]Capture, 0, min(limit, len(s.items)))
+	for _, c := range s.items {
+		if status != "" && c.Status != status {
+			continue
+		}
+		out = append(out, clipCaptureForView(c))
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+func (s *captureStore) delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	idx := slices.IndexFunc(s.items, func(c Capture) bool { return c.ID == id })
+	if idx < 0 {
+		return ErrCaptureNotFound
+	}
+	next := make([]Capture, 0, len(s.items)-1)
+	next = append(next, s.items[:idx]...)
+	next = append(next, s.items[idx+1:]...)
+	return commitJSON(s.path, &s.items, next)
+}
+
+func (s *captureStore) pendingCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	return countPendingCaptures(s.items)
+}
+
+func (s *captureStore) clone() []Capture {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	return append([]Capture{}, s.items...)
+}
+
+// markDigested persists matching pending captures as digested and returns the IDs
+// transitioned by this call so commitOrganizeRunLocked can revert them if config.json fails.
+// Lock ordering: callers holding Manager.mu may call markDigested/revertDigested;
+// captureStore.mu never acquires Manager.mu.
+func (s *captureStore) markDigested(ids []string, digestedAt time.Time) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	ts := digestedAt.UTC().Format(time.RFC3339)
+	next := make([]Capture, len(s.items))
+	copy(next, s.items)
+	var changedIDs []string
+	for i := range next {
+		if want[next[i].ID] && next[i].Status != "digested" {
+			next[i].Status = "digested"
+			next[i].DigestedAt = ts
+			changedIDs = append(changedIDs, next[i].ID)
+		}
+	}
+	if len(changedIDs) == 0 {
+		return nil, nil
+	}
+	if err := commitJSON(s.path, &s.items, next); err != nil {
+		return nil, err
+	}
+	return changedIDs, nil
+}
+
+// revertDigested rolls back captures transitioned by markDigested while preserving any
+// concurrent AddCapture/DeleteCapture writes that arrived in the meantime.
+func (s *captureStore) revertDigested(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	next := make([]Capture, len(s.items))
+	copy(next, s.items)
+	reverted := false
+	for i := range next {
+		if want[next[i].ID] && next[i].Status == "digested" {
+			next[i].Status = "pending"
+			next[i].DigestedAt = ""
+			reverted = true
+		}
+	}
+	if reverted {
+		_ = commitJSON(s.path, &s.items, next)
+	}
+}
+
 // AddCapture persists an external reading/selection/note material into captures.json
 // without fabricating a local public chat message. Memory state is mutated only after
 // disk persistence succeeds so failed writes never create phantom duplicates.
@@ -27,51 +189,16 @@ func (m *Manager) AddCapture(ctx context.Context, in CreateCaptureInput) (Captur
 	if err != nil {
 		return Capture{}, false, err
 	}
-
-	var (
-		result Capture
-		dedup  bool
-	)
-	if err := m.withLoadedLocked(func() error {
-		now := m.nowFn()
-		for _, existing := range m.captures {
-			if existing.Status != "pending" {
-				continue
-			}
-			if existing.URL == capItem.URL && existing.Title == capItem.Title &&
-				existing.Selection == capItem.Selection && existing.Excerpt == capItem.Excerpt &&
-				existing.Note == capItem.Note {
-				if prevAt, pErr := time.Parse(time.RFC3339, existing.CreatedAt); pErr == nil && now.Sub(prevAt) <= captureDedupeWindow {
-					result = existing
-					dedup = true
-					return nil
-				}
-			}
-		}
-
-		next := make([]Capture, 0, len(m.captures)+1)
-		next = append(next, capItem)
-		next = append(next, m.captures...)
-		if err := trimCapturesDigestedOnly(&next, MaxCaptureCount); err != nil {
-			return err
-		}
-		if err := atomicWriteJSON(m.capturesPath(), next); err != nil {
-			return err
-		}
-		m.captures = next
-		result = capItem
-		return nil
-	}); err != nil {
-		return Capture{}, false, err
+	added, deduped, err := m.captures.add(capItem, m.nowFn())
+	if err != nil || deduped {
+		return added, deduped, err
 	}
-	if !dedup {
-		m.publishUpdated(ctx)
-	}
-	return result, dedup, nil
+	m.publishUpdated(ctx)
+	return added, false, nil
 }
 
 // ListCaptures returns stored external captures filtered by optional status ("pending"|"digested").
-func (m *Manager) ListCaptures(ctx context.Context, status string, limit int) ([]Capture, error) {
+func (m *Manager) ListCaptures(_ context.Context, status string, limit int) ([]Capture, error) {
 	status = strings.ToLower(strings.TrimSpace(status))
 	if status != "" && status != "pending" && status != "digested" {
 		return nil, fmt.Errorf("invalid capture status %q", status)
@@ -79,42 +206,12 @@ func (m *Manager) ListCaptures(ctx context.Context, status string, limit int) ([
 	if limit <= 0 || limit > MaxCaptureCount {
 		limit = SnapshotCaptureLimit
 	}
-	var out []Capture
-	if err := m.withLoadedLocked(func() error {
-		out = make([]Capture, 0, min(limit, len(m.captures)))
-		for _, c := range m.captures {
-			if status != "" && c.Status != status {
-				continue
-			}
-			out = append(out, clipCaptureForView(c))
-			if len(out) >= limit {
-				break
-			}
-		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return m.captures.list(status, limit), nil
 }
 
 // DeleteCapture removes one stored external capture by ID, committing memory only after disk write succeeds.
 func (m *Manager) DeleteCapture(ctx context.Context, id string) error {
-	id = strings.TrimSpace(id)
-	if err := m.withLoadedLocked(func() error {
-		idx := slices.IndexFunc(m.captures, func(c Capture) bool { return c.ID == id })
-		if idx < 0 {
-			return ErrCaptureNotFound
-		}
-		next := make([]Capture, 0, len(m.captures)-1)
-		next = append(next, m.captures[:idx]...)
-		next = append(next, m.captures[idx+1:]...)
-		if err := atomicWriteJSON(m.capturesPath(), next); err != nil {
-			return err
-		}
-		m.captures = next
-		return nil
-	}); err != nil {
+	if err := m.captures.delete(strings.TrimSpace(id)); err != nil {
 		return err
 	}
 	m.publishUpdated(ctx)
@@ -238,54 +335,6 @@ func selectPendingCaptureBatch(items []Capture, limit int) ([]Capture, bool) {
 		return pending[:limit], true
 	}
 	return pending, false
-}
-
-func (m *Manager) loadCapturesLocked() {
-	m.captures = loadCapturesFile(m.capturesPath())
-	for i := range m.captures {
-		if m.captures[i].Status != "digested" {
-			m.captures[i].Status = "pending"
-		}
-	}
-}
-
-func (m *Manager) pendingCaptureCountLocked() int {
-	return countPendingCaptures(m.captures)
-}
-
-func (m *Manager) cloneCapturesLocked() []Capture {
-	return append([]Capture{}, m.captures...)
-}
-
-// stageDigestedCapturesLocked writes matching pending captures as digested to disk
-// without mutating m.captures until commit is called, and returns a rollback closure
-// in case a subsequent config write fails.
-func (m *Manager) stageDigestedCapturesLocked(ids []string, digestedAt time.Time) (int, func(), func(), error) {
-	if len(ids) == 0 {
-		return 0, func() {}, func() {}, nil
-	}
-	want := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		want[id] = true
-	}
-	ts := digestedAt.UTC().Format(time.RFC3339)
-	next := make([]Capture, len(m.captures))
-	copy(next, m.captures)
-	changed := 0
-	for i := range next {
-		if want[next[i].ID] && next[i].Status != "digested" {
-			next[i].Status = "digested"
-			next[i].DigestedAt = ts
-			changed++
-		}
-	}
-	if changed == 0 {
-		return 0, func() {}, func() {}, nil
-	}
-	if err := atomicWriteJSON(m.capturesPath(), next); err != nil {
-		return 0, nil, nil, err
-	}
-	return changed, func() { m.captures = next }, func() { _ = atomicWriteJSON(m.capturesPath(), m.captures) }, nil
 }
 
 func clipCaptureForView(c Capture) Capture {

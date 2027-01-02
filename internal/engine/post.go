@@ -617,10 +617,7 @@ func (e *Engine) PingHuman(ctx context.Context, in PingHumanInput) (PingHumanRes
 	// and persist immediately onto the active message so mid-turn inbox/notification jumps locate it right away.
 	var activeMsgID string
 	if fromID != "" {
-		e.withBusySlot(in.TopicID, fromID, func(s *agentSlot) {
-			s.pingReason = reason
-			activeMsgID = s.activeMsgID
-		})
+		activeMsgID = e.setTurnPing(in.TopicID, fromID, reason)
 	}
 	if activeMsgID != "" {
 		_ = e.store.SetMessagePingReason(ctx, activeMsgID, reason)

@@ -110,9 +110,7 @@ func (c *desktopSystemController) Reset(expectedDir string) (int, any) {
 	}
 
 	accepted = true
-	if c.shell != nil {
-		c.shell.keepBackendOnQuit.Store(true)
-	}
+	c.shell.setKeepBackendOnQuit(true)
 	c.StopIdleWatcher()
 	time.AfterFunc(manualRestartDispatchDelay, c.quitForRestart)
 	return http.StatusAccepted, map[string]string{"status": "restarting"}

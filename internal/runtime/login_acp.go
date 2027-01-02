@@ -176,12 +176,7 @@ func waitACPAuthenticateResult(ctx context.Context, f *loginFlow, authCh <-chan 
 			return ctx.Err()
 		case <-launchedTimer.C:
 			f.syncCapturedShimURL()
-			f.mu.Lock()
-			if (f.snap.Status == "starting" || f.snap.Status == "waiting") && !f.shimIntercepted {
-				f.snap.BrowserLaunched = true
-				f.snap.Status = "waiting"
-			}
-			f.mu.Unlock()
+			f.markBrowserLaunched()
 		}
 	}
 }
@@ -202,28 +197,6 @@ func formatACPLoginError(ctx context.Context, err error) string {
 		return fmt.Sprintf("授权码换取令牌失败，请重试或检查网络代理（%s）", raw)
 	}
 	return raw
-}
-
-func (f *loginFlow) ingestACPChunk(chunk string) {
-	cleaned := cleanTerminalChunk(chunk)
-	if cleaned == "" {
-		return
-	}
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	f.rawAccum.WriteString(cleaned)
-	full := f.rawAccum.String()
-	if len(full) > loginOutputMaxBytes {
-		full = full[len(full)-loginOutputMaxBytes:]
-	}
-	f.snap.Output = strings.TrimSpace(full)
-
-	shimURL, _ := parseAuthURL(full)
-	if shimURL != "" {
-		f.recordInterceptedAuthURLLocked(shimURL)
-	}
 }
 
 func (f *loginFlow) ingestACPNotification(method string, params json.RawMessage) bool {

@@ -116,7 +116,7 @@ func (inst *Instance) handleDeferRestart(ctx context.Context, req server.DeferRe
 			case <-watchCtx.Done():
 				return
 			case <-ticker.C:
-				if inst.handedOff.Load() {
+				if inst.HandedOff() {
 					return
 				}
 				if inst.eng != nil && len(inst.eng.ActiveTopicIDs()) > 0 {

@@ -30,7 +30,7 @@ func TestCopyHashWindowsJunction(t *testing.T) {
 		if err := os.Chtimes(file, past, past); err != nil {
 			t.Fatal(err)
 		}
-		h, e := m.copyHash(root)
+		h, e := m.newSyncRound().copyHash(root)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -50,7 +50,7 @@ func TestCopyHashWindowsJunction(t *testing.T) {
 	if err := os.RemoveAll(target); err != nil {
 		t.Fatal(err)
 	}
-	if h, e := m.copyHash(root); e == nil || h != "" {
+	if h, e := m.newSyncRound().copyHash(root); e == nil || h != "" {
 		t.Fatal("broken junction", h, e)
 	}
 	if err := procutil.Remove(link); err != nil {
@@ -63,7 +63,7 @@ func TestCopyHashWindowsJunction(t *testing.T) {
 	if err := copyDirContents(root, t.TempDir()); err == nil {
 		t.Fatal("copied cyclic junction")
 	}
-	if h, e := m.copyHash(root); e == nil || h != "" {
+	if h, e := m.newSyncRound().copyHash(root); e == nil || h != "" {
 		t.Fatal("cyclic junction", h, e)
 	}
 }

@@ -435,7 +435,7 @@ func TestSkillsDiscoverSaveFailureRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	backupRoot := mgr.backupRootDir()
-	backup, prob := mgr.takeoverSkillGroup(claudeGroup, "rollback-skill", libDst, backupRoot, true)
+	backup, prob := mgr.newSyncRound().takeoverSkillGroup(claudeGroup, "rollback-skill", libDst, backupRoot, true)
 	if prob != nil || backup == nil {
 		t.Fatalf("takeoverSkillGroup failed: prob=%+v backup=%+v", prob, backup)
 	}

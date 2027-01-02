@@ -185,9 +185,6 @@ func (rs *RoomStore) putRoomFileWithQuota(
 		ExpiresAt:        now.Add(rs.opts.FileTTL).Format(time.RFC3339),
 	}
 
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
 		abortUpload()
@@ -209,7 +206,7 @@ func (rs *RoomStore) putRoomFileWithQuota(
 		abortUpload()
 		return RoomFileMeta{}, ErrRoomSingleMemberUpload
 	}
-	blobSeq := rs.allocBlobSeqLocked()
+	blobSeq := rs.allocBlobSeq()
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO room_files (file_id, room_id, uploader_device_id, size_bytes, sha256, blob_seq, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		meta.FileID, meta.RoomID, meta.UploaderDeviceID, meta.SizeBytes, meta.SHA256, blobSeq, meta.CreatedAt, meta.ExpiresAt,
@@ -218,8 +215,8 @@ func (rs *RoomStore) putRoomFileWithQuota(
 		return RoomFileMeta{}, err
 	}
 
-	evictPaths := rs.pruneFilesLocked(ctx, tx, roomID, now)
-	evictPaths = append(evictPaths, rs.pruneGlobalBlobsLocked(ctx, tx, "room", meta.FileID)...)
+	evictPaths := rs.pruneFilesTx(ctx, tx, roomID, now)
+	evictPaths = append(evictPaths, rs.pruneGlobalBlobsTx(ctx, tx, "room", meta.FileID)...)
 	if err := tx.Commit(); err != nil {
 		abortUpload()
 		return RoomFileMeta{}, err
@@ -230,7 +227,7 @@ func (rs *RoomStore) putRoomFileWithQuota(
 	return meta, nil
 }
 
-func (rs *RoomStore) pruneFilesLocked(ctx context.Context, tx *sql.Tx, roomID string, now time.Time) []string {
+func (rs *RoomStore) pruneFilesTx(ctx context.Context, tx *sql.Tx, roomID string, now time.Time) []string {
 	var toRemove []string
 	nowStr := now.Format(time.RFC3339)
 
@@ -275,9 +272,9 @@ func (rs *RoomStore) pruneFilesLocked(ctx context.Context, tx *sql.Tx, roomID st
 	return toRemove
 }
 
-// pruneGlobalBlobsLocked enforces a global disk cap across room_files and peer_files via strict
+// pruneGlobalBlobsTx enforces a global disk cap across room_files and peer_files via strict
 // monotonic write-order (blob_seq) oldest-first LRU eviction, always preserving the newly committed blob.
-func (rs *RoomStore) pruneGlobalBlobsLocked(ctx context.Context, tx *sql.Tx, protectKind, protectFileID string) []string {
+func (rs *RoomStore) pruneGlobalBlobsTx(ctx context.Context, tx *sql.Tx, protectKind, protectFileID string) []string {
 	if rs.opts.MaxTotalBlobBytes <= 0 {
 		return nil
 	}
@@ -338,31 +335,25 @@ func (rs *RoomStore) OpenFile(ctx context.Context, roomID, fileID, requesterDevi
 		return nil, RoomFileMeta{}, ErrRoomFileNotFound
 	}
 
-	rs.mu.Lock()
-	var meta RoomFileMeta
-	err := func() error {
-		tx, err := rs.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = tx.Rollback() }()
-		if _, err := rs.ensureMemberTx(ctx, tx, roomID, requesterDeviceID); err != nil {
-			return err
-		}
-		err = tx.QueryRowContext(ctx,
-			`SELECT file_id, room_id, uploader_device_id, size_bytes, sha256, created_at, expires_at FROM room_files WHERE room_id = ? AND file_id = ?`,
-			roomID, fileID,
-		).Scan(&meta.FileID, &meta.RoomID, &meta.UploaderDeviceID, &meta.SizeBytes, &meta.SHA256, &meta.CreatedAt, &meta.ExpiresAt)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrRoomFileNotFound
-		}
-		return err
-	}()
-	rs.mu.Unlock()
+	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, RoomFileMeta{}, err
 	}
-
+	defer tx.Rollback()
+	if _, err := rs.ensureMemberTx(ctx, tx, roomID, requesterDeviceID); err != nil {
+		return nil, RoomFileMeta{}, err
+	}
+	var meta RoomFileMeta
+	err = tx.QueryRowContext(ctx,
+		`SELECT file_id, room_id, uploader_device_id, size_bytes, sha256, created_at, expires_at FROM room_files WHERE room_id = ? AND file_id = ?`,
+		roomID, fileID,
+	).Scan(&meta.FileID, &meta.RoomID, &meta.UploaderDeviceID, &meta.SizeBytes, &meta.SHA256, &meta.CreatedAt, &meta.ExpiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, RoomFileMeta{}, ErrRoomFileNotFound
+	}
+	if err != nil {
+		return nil, RoomFileMeta{}, err
+	}
 	if exp, perr := time.Parse(time.RFC3339, meta.ExpiresAt); perr == nil && time.Now().UTC().After(exp) {
 		return nil, RoomFileMeta{}, ErrRoomFileNotFound
 	}

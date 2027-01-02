@@ -378,7 +378,7 @@ func TestCaptureDedupeCapacityAndWriteFailureAtomicity(t *testing.T) {
 	}
 
 	// 2. Write failure on AddCapture must NOT pollute memory or trigger false dedupe on retry.
-	capPath := mgr.capturesPath()
+	capPath := mgr.captures.path
 	_ = os.Remove(capPath)
 	if err := os.MkdirAll(capPath, 0o755); err != nil {
 		t.Fatal(err)

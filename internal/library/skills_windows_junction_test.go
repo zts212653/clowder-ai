@@ -55,7 +55,7 @@ func TestWindowsSkillSyncUsesLinkWithoutCopyMarkerAndCleansJunctionSafely(t *tes
 	if !mgr.isManagedSkillEntry(dst, "win-junction-skill") {
 		t.Fatalf("isManagedSkillEntry returned false for NTFS junction pointing to %q", libSrc)
 	}
-	changed, err := mgr.placeSkill(libSrc, dst, "win-junction-skill", false)
+	changed, err := mgr.newSyncRound().placeSkill(libSrc, dst, "win-junction-skill", false)
 	if err != nil || changed {
 		t.Fatalf("idempotent placeSkill on junction: changed=%v err=%v, want false nil", changed, err)
 	}

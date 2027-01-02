@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
@@ -116,12 +117,16 @@ type PeerFileMeta struct {
 // RoomStore persists ownerless E2EE group rooms, members, encrypted message streams,
 // and TTL-bounded encrypted blob files for `clowder relay`.
 type RoomStore struct {
-	peerExpiry  *time.Timer
-	mu          sync.Mutex
+	expiryTimer *time.Timer
+	expiryMu    sync.Mutex
 	db          *sql.DB
 	blobDir     string
 	opts        RoomStoreOptions
-	nextBlobSeq int64
+	nextBlobSeq atomic.Int64
+}
+
+func (rs *RoomStore) allocBlobSeq() int64 {
+	return rs.nextBlobSeq.Add(1)
 }
 
 // OpenRoomStore initializes <dir>/rooms.db and <dir>/blobs for encrypted group room storage.
@@ -143,6 +148,8 @@ func OpenRoomStore(dir string, opts ...RoomStoreOptions) (*RoomStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open rooms db: %w", err)
 	}
+	// Each transaction owns the sole connection. LeaveRoom also keeps it until
+	// the dissolved room's directory is gone, before its ID can be reused.
 	db.SetMaxOpenConns(1)
 
 	opt := RoomStoreOptions{
@@ -196,7 +203,9 @@ func OpenRoomStore(dir string, opts ...RoomStoreOptions) (*RoomStore, error) {
 		return nil, err
 	}
 	rs.cleanStaleTempBlobs()
-	rs.peerExpiry = time.AfterFunc(rs.expiryInterval(), rs.expireAll)
+	rs.expiryMu.Lock()
+	rs.expiryTimer = time.AfterFunc(rs.expiryInterval(), rs.expireAll)
+	rs.expiryMu.Unlock()
 	return rs, nil
 }
 
@@ -233,11 +242,16 @@ func (rs *RoomStore) Close() error {
 	if rs == nil || rs.db == nil {
 		return nil
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	if rs.peerExpiry != nil {
-		rs.peerExpiry.Stop()
-		rs.peerExpiry = nil
+	rs.expiryMu.Lock()
+	defer rs.expiryMu.Unlock()
+	if rs.expiryTimer != nil {
+		rs.expiryTimer.Stop()
+		rs.expiryTimer = nil
+	}
+	// Drain the current transaction (including post-commit room cleanup)
+	// and prevent another operation from starting before Close.
+	if conn, err := rs.db.Conn(context.Background()); err == nil {
+		defer conn.Close()
 	}
 	return rs.db.Close()
 }
@@ -403,15 +417,10 @@ CREATE INDEX IF NOT EXISTS idx_blind_invites_expires ON blind_invites(expires_at
 	var maxRoomSeq, maxPeerSeq int64
 	_ = rs.db.QueryRow(`SELECT COALESCE(MAX(blob_seq), 0) FROM room_files`).Scan(&maxRoomSeq)
 	_ = rs.db.QueryRow(`SELECT COALESCE(MAX(blob_seq), 0) FROM peer_files`).Scan(&maxPeerSeq)
-	rs.nextBlobSeq = max(maxRoomSeq, maxPeerSeq)
+	rs.nextBlobSeq.Store(max(maxRoomSeq, maxPeerSeq))
 	// Scrub historical plaintext hostnames from peer_directory for metadata minimization.
 	_, _ = rs.db.Exec(`UPDATE peer_directory SET device_name = '' WHERE device_name != ''`)
 	return nil
-}
-
-func (rs *RoomStore) allocBlobSeqLocked() int64 {
-	rs.nextBlobSeq++
-	return rs.nextBlobSeq
 }
 
 func nowUTC() string {
@@ -458,16 +467,13 @@ func (rs *RoomStore) CreateRoomWithProto(ctx context.Context, roomID, creatorDev
 		creatorProtoVer = 1
 	}
 
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
-	now := nowUTCHour()
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RoomSummary{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	now := nowUTCHour()
 	if rs.opts.MaxRoomsPerDevice > 0 {
 		var devRooms int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM room_members WHERE device_id = ?`, creatorDeviceID).Scan(&devRooms); err != nil {
@@ -543,9 +549,6 @@ func (rs *RoomStore) AddMember(ctx context.Context, roomID, inviterDeviceID, tar
 		return nil, false, errors.New("target signPub does not match deviceId")
 	}
 
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
@@ -620,8 +623,6 @@ func (rs *RoomStore) ClearSealedInvite(ctx context.Context, roomID, deviceID str
 	if err := validateRoomID(roomID); err != nil {
 		return err
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
 	_, err := rs.db.ExecContext(ctx,
 		`UPDATE room_members SET sealed_invite = '' WHERE room_id = ? AND device_id = ?`,
 		roomID, deviceID,
@@ -631,10 +632,13 @@ func (rs *RoomStore) ClearSealedInvite(ctx context.Context, roomID, deviceID str
 
 // ListRoomsForDevice returns all rooms the device belongs to (used on reconnect to discover offline invites).
 func (rs *RoomStore) ListRoomsForDevice(ctx context.Context, deviceID string) ([]RoomSummary, error) {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
-	rows, err := rs.db.QueryContext(ctx, `
+	// Read the roster in the same snapshot as the requesting device's membership.
+	tx, err := rs.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `
 		SELECT r.room_id, r.epoch, r.owner_device_id, r.updated_at, m.sealed_invite,
 		       MAX(r.last_seq, COALESCE((SELECT MAX(seq) FROM room_messages msg WHERE msg.room_id = r.room_id), 0))
 		FROM rooms r
@@ -659,7 +663,7 @@ func (rs *RoomStore) ListRoomsForDevice(ctx context.Context, deviceID string) ([
 		return nil, err
 	}
 	for i := range out {
-		members, err := rs.listMembersQuery(ctx, out[i].RoomID)
+		members, err := rs.listMembersTx(ctx, tx, out[i].RoomID)
 		if err != nil {
 			return nil, err
 		}
@@ -676,9 +680,6 @@ func (rs *RoomStore) ListMembers(ctx context.Context, roomID, requesterDeviceID 
 	if err := validateRoomID(roomID); err != nil {
 		return nil, "", err
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, "", err
@@ -715,30 +716,11 @@ func (rs *RoomStore) listMembersTx(ctx context.Context, tx *sql.Tx, roomID strin
 	return out, rows.Err()
 }
 
-func (rs *RoomStore) listMembersQuery(ctx context.Context, roomID string) ([]RoomMemberRecord, error) {
-	rows, err := rs.db.QueryContext(ctx, `SELECT device_id, sign_pub, proto_ver, joined_at FROM room_members WHERE room_id = ? ORDER BY rowid ASC`, roomID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]RoomMemberRecord, 0)
-	for rows.Next() {
-		var m RoomMemberRecord
-		if err := rows.Scan(&m.DeviceID, &m.SignPub, &m.ProtoVer, &m.JoinedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
 // UpdateMemberProto records the highest protocol version observed for a member device.
 func (rs *RoomStore) UpdateMemberProto(ctx context.Context, roomID, deviceID string, protoVer int) {
 	if protoVer <= 1 || validateRoomID(roomID) != nil {
 		return
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
 	_, _ = rs.db.ExecContext(ctx,
 		`UPDATE room_members SET proto_ver = ? WHERE room_id = ? AND device_id = ? AND proto_ver < ?`,
 		protoVer, roomID, deviceID, protoVer,
@@ -750,8 +732,6 @@ func (rs *RoomStore) UpdateDeviceProtoAcrossRooms(ctx context.Context, deviceID 
 	if protoVer <= 1 || strings.TrimSpace(deviceID) == "" {
 		return
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
 	_, _ = rs.db.ExecContext(ctx,
 		`UPDATE room_members SET proto_ver = ? WHERE device_id = ? AND proto_ver < ?`,
 		protoVer, deviceID, protoVer,

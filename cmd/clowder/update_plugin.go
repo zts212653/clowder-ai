@@ -27,7 +27,7 @@ func checkCLIPluginUpdate(opts updateOptions, ch updater.ReleaseChannel) (*updat
 		return nil, nil, "", nil
 	}
 	res, err := prov.Check(context.Background(), plugins.AppUpdateCheckRequest{
-		CurrentVersion: version,
+		CurrentVersion: currentVersion(),
 		TargetVersion:  opts.Version,
 		Channel:        string(ch),
 		RuntimeKind:    "cli",

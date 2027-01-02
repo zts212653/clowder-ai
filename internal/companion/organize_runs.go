@@ -2,7 +2,7 @@ package companion
 
 import (
 	"context"
-	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
@@ -43,34 +43,50 @@ func (r OrganizeRun) changedAnything() bool {
 	return len(r.MemoryIDs)+len(r.ProfileIDs)+r.LoopsAdded+r.LoopsUpdated+r.LoopsClosed+r.Captures > 0
 }
 
-func (m *Manager) organizeRunsPath() string { return filepath.Join(m.dir, "organize_runs.json") }
-
-func (m *Manager) loadOrganizeRunsLocked() {
-	m.organizeRuns = loadJSONFile[[]OrganizeRun](m.organizeRunsPath(), nil)
+type organizeRunStore struct {
+	mu     sync.Mutex
+	path   string
+	loaded bool
+	items  []OrganizeRun
 }
 
-// recordOrganizeRunLocked appends one finished pass. Background passes that changed nothing
+func newOrganizeRunStore(path string) *organizeRunStore {
+	return &organizeRunStore{path: path}
+}
+
+func (s *organizeRunStore) loadLocked() {
+	if s.loaded {
+		return
+	}
+	s.items = loadJSONFile[[]OrganizeRun](s.path, nil)
+	s.loaded = true
+}
+
+// record appends one finished pass. Background passes that changed nothing
 // are dropped; a pass the user started always leaves a record. The record is display-only,
 // so a failed write is logged and never fails the pass itself.
-func (m *Manager) recordOrganizeRunLocked(run OrganizeRun, manual bool) {
+func (s *organizeRunStore) record(run OrganizeRun, manual bool) {
 	if !manual && !run.changedAnything() {
 		return
 	}
-	next := append(append([]OrganizeRun{}, m.organizeRuns...), run)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	next := append(append([]OrganizeRun{}, s.items...), run)
 	next = next[max(0, len(next)-maxOrganizeRuns):]
-	if err := atomicWriteJSON(m.organizeRunsPath(), next); err != nil {
+	if err := commitJSON(s.path, &s.items, next); err != nil {
 		applog.Warn("companion", "organize_run_record_failed", "err", err)
-		return
 	}
-	m.organizeRuns = next
+}
+
+func (s *organizeRunStore) list() []OrganizeRun {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	return append([]OrganizeRun{}, s.items...)
 }
 
 // ListOrganizeRuns returns the kept organize records, oldest first.
 func (m *Manager) ListOrganizeRuns(_ context.Context) ([]OrganizeRun, error) {
-	var out []OrganizeRun
-	err := m.withLoadedLocked(func() error {
-		out = append([]OrganizeRun{}, m.organizeRuns...)
-		return nil
-	})
-	return out, err
+	return m.runs.list(), nil
 }

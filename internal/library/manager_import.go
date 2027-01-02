@@ -75,10 +75,14 @@ type magpieLibraryJSON struct {
 	} `json:"applied"`
 }
 
-// ImportFromMagpie imports instructions, MCP servers, skills, projects, and applied ownership
-// from a Magpie config directory (defaults to ~/.config/magpie).
-// When takeover is true (and dryRun is false), immediately runs Sync() to replace Magpie markers/symlinks.
-func (m *Manager) ImportFromMagpie(sourceDir string, dryRun, takeover bool) (ImportMagpieResult, error) {
+type preparedMagpieImport struct {
+	sourceDir    string
+	magpieLibDir string
+	src          magpieLibraryJSON
+	setsToImport []magpieInstrSet
+}
+
+func (m *Manager) prepareMagpieImport(sourceDir string, dryRun bool) (*preparedMagpieImport, ImportMagpieResult, error) {
 	if strings.TrimSpace(sourceDir) == "" {
 		sourceDir = m.magpieDir
 	} else {
@@ -90,23 +94,37 @@ func (m *Manager) ImportFromMagpie(sourceDir string, dryRun, takeover bool) (Imp
 		})
 		if err != nil {
 			if errors.Is(err, procutil.ErrPathUNCOrDevice) {
-				return ImportMagpieResult{}, fmt.Errorf("UNC, device, and remote file:// paths are not supported: %s", strings.TrimSpace(sourceDir))
+				return nil, ImportMagpieResult{}, fmt.Errorf("UNC, device, and remote file:// paths are not supported: %s", strings.TrimSpace(sourceDir))
 			}
-			return ImportMagpieResult{}, fmt.Errorf("invalid Magpie source directory %s: %w", strings.TrimSpace(sourceDir), err)
+			return nil, ImportMagpieResult{}, fmt.Errorf("invalid Magpie source directory %s: %w", strings.TrimSpace(sourceDir), err)
 		}
 		sourceDir = res.Path
 	}
 
 	raw, err := os.ReadFile(filepath.Join(sourceDir, "library.json"))
 	if err != nil {
-		return ImportMagpieResult{}, fmt.Errorf("read Magpie library.json in %s: %w", sourceDir, err)
+		return nil, ImportMagpieResult{}, fmt.Errorf("read Magpie library.json in %s: %w", sourceDir, err)
 	}
 	var src magpieLibraryJSON
 	if err := json.Unmarshal(raw, &src); err != nil {
-		return ImportMagpieResult{}, fmt.Errorf("parse Magpie library.json: %w", err)
+		return nil, ImportMagpieResult{}, fmt.Errorf("parse Magpie library.json: %w", err)
 	}
 
 	magpieLibDir := filepath.Join(sourceDir, "library")
+	setsToImport := src.Instructions.Sets
+	if len(setsToImport) == 0 {
+		setsToImport = append(setsToImport, magpieInstrSet{ID: DefaultSetID, Name: "默认全局指令", On: true})
+	}
+	res := previewMagpieImport(sourceDir, dryRun, magpieLibDir, &src, setsToImport)
+	return &preparedMagpieImport{
+		sourceDir:    sourceDir,
+		magpieLibDir: magpieLibDir,
+		src:          src,
+		setsToImport: setsToImport,
+	}, res, nil
+}
+
+func (m *Manager) applyMagpieImportLocked(lib *Library, plan *preparedMagpieImport, takeover bool, res *ImportMagpieResult) error {
 	knownTargets := targetMap(m.targets())
 	filterKnown := func(ids []string) []string {
 		var out []string
@@ -118,41 +136,29 @@ func (m *Manager) ImportFromMagpie(sourceDir string, dryRun, takeover bool) (Imp
 		return uniqueSortedStrings(out)
 	}
 
-	setsToImport := src.Instructions.Sets
-	if len(setsToImport) == 0 {
-		setsToImport = append(setsToImport, magpieInstrSet{ID: DefaultSetID, Name: "默认全局指令", On: true})
-	}
-	res := previewMagpieImport(sourceDir, dryRun, magpieLibDir, &src, setsToImport)
-	if dryRun {
-		return res, nil
+	if plan.src.CopySkills {
+		lib.SkillMode = "copy"
 	}
 
-	err = m.withLockedLibrary(func(lib *Library, _ bool) error {
-		if src.CopySkills {
-			lib.SkillMode = "copy"
-		}
+	if err := m.importMagpieInstructions(lib, plan.magpieLibDir, &plan.src, plan.setsToImport, filterKnown); err != nil {
+		return err
+	}
+	importMagpieMCP(lib, &plan.src, filterKnown)
+	m.importMagpieSkills(lib, plan.magpieLibDir, &plan.src, filterKnown, res)
+	importMagpieProjects(lib, &plan.src, filterKnown)
+	importMagpieApplied(lib, &plan.src, knownTargets)
+	lib.MagpieImported = true
 
-		if err := m.importMagpieInstructions(lib, magpieLibDir, &src, setsToImport, filterKnown); err != nil {
-			return err
-		}
-		importMagpieMCP(lib, &src, filterKnown)
-		m.importMagpieSkills(lib, magpieLibDir, &src, filterKnown, &res)
-		importMagpieProjects(lib, &src, filterKnown)
-		importMagpieApplied(lib, &src, knownTargets)
-		lib.MagpieImported = true
-
+	if err := m.saveLocked(lib); err != nil {
+		return err
+	}
+	if takeover {
+		res.Sync = m.syncLocked(lib, m.targets())
 		if err := m.saveLocked(lib); err != nil {
 			return err
 		}
-		if takeover {
-			res.Sync = m.syncLocked(lib, m.targets())
-			if err := m.saveLocked(lib); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	return res, err
+	}
+	return nil
 }
 
 func validMagpieProjectDir(raw string) bool {

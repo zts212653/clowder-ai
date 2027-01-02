@@ -30,7 +30,7 @@ func (t *browserTab) platformReady() bool   { return t.created }
 func (t *browserTab) controlDialogs() error { return nil }
 func (t *browserTab) endCapture()           {}
 func (t *browserTab) wakePlatform() error {
-	if t.created && t.host.active != t {
+	if t.created && !t.host.isActiveTab(t) {
 		t.host.native.SetMediaSuspended(t.TabID, false)
 	}
 	return nil

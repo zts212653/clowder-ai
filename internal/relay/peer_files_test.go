@@ -306,7 +306,7 @@ func TestRelayPeerFilesTTLExpiry(t *testing.T) {
 		t.Fatalf("expired peer file status = %d, want 404", dl.StatusCode)
 	}
 
-	rs.expirePeerFiles()
+	rs.expireAll()
 	if _, err := os.Stat(filepath.Join(rs.blobDir, peerFilesBlobSubdir, meta.FileID+".enc")); !os.IsNotExist(err) {
 		t.Fatalf("expired blob not removed: %v", err)
 	}

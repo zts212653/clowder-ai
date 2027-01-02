@@ -35,6 +35,8 @@ func (s *Server) SetLibraryManager(mgr *library.Manager) {
 	}
 }
 
+func (s *Server) loadedLibraryMgr() *library.Manager { return s.libraryState.mgr }
+
 func (s *Server) libMgr() *library.Manager {
 	if s.libraryState.mgr == nil {
 		s.libraryState.mgr = library.NewManager(library.DefaultDirForDB(""))

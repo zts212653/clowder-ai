@@ -68,19 +68,14 @@ func (m *Manager) SetGreeting(ctx context.Context, in SetGreetingInput) (Snapsho
 		return Snapshot{}, err
 	}
 
-	if _, err := m.EnsureReady(ctx); err != nil {
+	snap, err := m.EnsureReady(ctx)
+	if err != nil {
 		return Snapshot{}, err
 	}
 
 	agentID := strings.TrimSpace(in.AgentID)
-	if err := m.withLoadedLocked(func() error {
-		if agentID == "" {
-			_, mainID := m.topicAndMainAgentLocked()
-			agentID = strings.TrimSpace(mainID)
-		}
-		return nil
-	}); err != nil {
-		return Snapshot{}, err
+	if agentID == "" {
+		agentID = strings.TrimSpace(snap.Config.MainAgentID)
 	}
 
 	agentName := ""
@@ -104,23 +99,12 @@ func (m *Manager) SetGreeting(ctx context.Context, in SetGreetingInput) (Snapsho
 		ExpiresAt: expiresAt.UTC().Truncate(time.Second).Format(time.RFC3339),
 	}
 
-	if err := m.withLoadedLocked(func() error {
-		m.cfg.Greeting = greeting
-		return m.saveConfigLocked()
-	}); err != nil {
+	if err := m.storeGreeting(greeting); err != nil {
 		return Snapshot{}, err
 	}
 
 	m.publishUpdated(ctx)
 	return m.Snapshot(ctx)
-}
-
-func (m *Manager) clearGreetingForAgentLocked(agentID string) bool {
-	if m.cfg.Greeting != nil && m.cfg.Greeting.AgentID == agentID {
-		m.cfg.Greeting.AgentID = ""
-		return true
-	}
-	return false
 }
 
 // ClearGreeting removes any active custom New Topic draft greeting so the UI falls back
@@ -129,15 +113,8 @@ func (m *Manager) ClearGreeting(ctx context.Context) (Snapshot, error) {
 	if _, err := m.EnsureReady(ctx); err != nil {
 		return Snapshot{}, err
 	}
-	var changed bool
-	if err := m.withLoadedLocked(func() error {
-		changed = m.cfg.Greeting != nil
-		m.cfg.Greeting = nil
-		if changed {
-			return m.saveConfigLocked()
-		}
-		return nil
-	}); err != nil {
+	changed, err := m.clearStoredGreeting()
+	if err != nil {
 		return Snapshot{}, err
 	}
 	if changed {

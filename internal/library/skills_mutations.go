@@ -4,14 +4,167 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
+
+type builtinSkillSpec struct {
+	name string
+	src  fs.FS
+}
+
+func (m *Manager) SetSkillAgents(name string, agents []string, all bool) (SyncResult, error) {
+	cleaned := resourceAgents(agents, all)
+	return m.mutateAndSync(syncGlobalSkills(name), func(lib *Library) error {
+		for i := range lib.Skills {
+			if lib.Skills[i].Name == name {
+				lib.Skills[i].AllAgents = all
+				lib.Skills[i].Agents = cleaned
+				return nil
+			}
+		}
+		return fmt.Errorf("skill %q not found", name)
+	})
+}
+
+func (m *Manager) SetSkillMode(mode string) (SyncResult, error) {
+	if mode != "link" && mode != "copy" {
+		return SyncResult{}, fmt.Errorf("invalid skill mode %q (expected link or copy)", mode)
+	}
+	return m.mutateAndSync(syncOptions{skipInstr: true, skipMCP: true}, func(lib *Library) error {
+		lib.SkillMode = mode
+		return nil
+	})
+}
+
+func (m *Manager) DeleteSkill(name string, noBackup bool) (SyncResult, error) {
+	return m.mutateAndSync(syncSkillsScope(name), func(lib *Library) error {
+		idx := -1
+		for i, s := range lib.Skills {
+			if s.Name == name {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return fmt.Errorf("skill %q not found", name)
+		}
+		src := m.skillPath(name)
+		if !noBackup {
+			_ = m.backupDir(src, "skills", name)
+		}
+		removeAll := m.removeAllFn
+		if removeAll == nil {
+			removeAll = procutil.RemoveAll
+		}
+		if err := removeAll(src); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove skill %q: %w", name, err)
+		}
+		lib.Skills = slices.Delete(lib.Skills, idx, idx+1)
+		for _, p := range lib.Projects {
+			delete(p.Skills, name)
+		}
+		return nil
+	})
+}
+
+func (m *Manager) ReadSkillContent(name string) (string, error) {
+	if err := validateSkillName(name); err != nil {
+		return "", err
+	}
+	b, err := os.ReadFile(filepath.Join(m.skillPath(name), "SKILL.md"))
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// SyncBuiltinSkills seeds each bundled skill once and refreshes only owned copies.
+func (m *Manager) SyncBuiltinSkills() (res SyncResult, err error) {
+	err = m.withLockedLibrary(func(lib *Library, fresh bool) (lockErr error) {
+		specs := m.builtinSkills
+		if specs == nil {
+			src, sErr := fs.Sub(clowder.EmbeddedBuiltinSkills, ".agents/skills/rsi-evolution")
+			if sErr != nil {
+				return sErr
+			}
+			specs = []builtinSkillSpec{{"rsi-evolution", src}}
+		}
+		seeded := len(lib.SeededBuiltinSkills)
+		var changed, created []string
+		defer func() {
+			for _, dir := range created {
+				lockErr = errors.Join(lockErr, removeAllForce(dir))
+			}
+		}()
+		for _, spec := range specs {
+			name, src := spec.name, spec.src
+			dst, source := m.skillPath(name), "builtin:"+name
+			sk := findSkillByName(lib, name)
+			first := !slices.Contains(lib.SeededBuiltinSkills, name)
+			if first {
+				lib.SeededBuiltinSkills = append(lib.SeededBuiltinSkills, name)
+				if sk != nil {
+					continue
+				}
+				if _, sErr := os.Lstat(dst); sErr == nil {
+					continue
+				} else if !os.IsNotExist(sErr) {
+					return sErr
+				}
+				lib.Skills = append(lib.Skills, Skill{Name: name, Source: source, AllAgents: true, Agents: []string{}})
+				sk = &lib.Skills[len(lib.Skills)-1]
+			} else if sk == nil || sk.Source != source || sk.PluginID != "" {
+				continue // Deleted or taken over by the user or a plugin.
+			}
+			b, rErr := fs.ReadFile(src, "SKILL.md")
+			if rErr != nil {
+				return rErr
+			}
+			_, desc, _ := parseSkillMeta(b)
+			same, mErr := skillDirsMatch(src, dst)
+			if mErr != nil {
+				return mErr
+			}
+			if same && sk.Description == desc {
+				continue
+			}
+			if rErr := m.replaceSkillDirWith(dst, name, func(stage string) error { return os.CopyFS(stage, src) }); rErr != nil {
+				return rErr
+			}
+			if first {
+				created = append(created, dst)
+			}
+			sk.Description, sk.UpdatedAt = desc, time.Now().UTC().Format(time.RFC3339)
+			changed = append(changed, name)
+		}
+		if len(changed) == 0 && len(lib.SeededBuiltinSkills) == seeded {
+			return nil
+		}
+		if mErr := m.materializeFreshBuiltinsLocked(lib, fresh); mErr != nil {
+			return mErr
+		}
+		if len(lib.SeededBuiltinSkills) != seeded {
+			if sErr := m.saveLocked(lib); sErr != nil {
+				return sErr
+			}
+			created = nil // Ownership is durable before any CLI receives the skill.
+		}
+		if len(changed) == 0 {
+			return nil
+		}
+		res = m.newSyncRound().syncWithOptions(lib, m.targets(), syncOptions{skipInstr: true, skipMCP: true, skillNames: changed, refresh: true})
+		return m.saveLocked(lib)
+	})
+	return res, err
+}
 
 type preparedSkillImport struct {
 	cand         stagedSkillCandidate
@@ -44,39 +197,38 @@ func (m *Manager) ImportSkillsWithReplace(ctx context.Context, source string, ag
 
 	replaceSet := buildReplaceSet(replaceNames)
 
-	var (
-		imported []Skill
-		res      SyncResult
-	)
-	err = m.withLockedLibrary(func(lib *Library, isFresh bool) error {
-		existingByName, err := m.checkExistingSkillConflicts(lib, candidates, replaceSet)
-		if err != nil {
-			return err
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	lib, isFresh, err := m.loadLocked()
+	if err != nil {
+		return nil, SyncResult{}, err
+	}
+	existingByName, err := m.checkExistingSkillConflicts(lib, candidates, replaceSet)
+	if err != nil {
+		return nil, SyncResult{}, err
+	}
+	prepared, err := m.prepareImportBatch(candidates)
+	if err != nil {
+		return nil, SyncResult{}, err
+	}
+	if err := commitImportBatch(prepared); err != nil {
+		return nil, SyncResult{}, err
+	}
+	imported := applyImportedSkillsMetadata(lib, prepared, existingByName, cleanedAgents, all)
+	if err := m.persistImportBatchLocked(lib, isFresh, prepared); err != nil {
+		return imported, SyncResult{}, err
+	}
+	for i := range prepared {
+		if prepared[i].oldDir != "" {
+			_ = removeAllForce(prepared[i].oldDir)
 		}
-		prepared, err := m.prepareImportBatch(candidates)
-		if err != nil {
-			return err
-		}
-		if err := commitImportBatch(prepared); err != nil {
-			return err
-		}
-		imported = applyImportedSkillsMetadata(lib, prepared, existingByName, cleanedAgents, all)
-		if err := m.persistImportBatchLocked(lib, isFresh, prepared); err != nil {
-			return err
-		}
-		for i := range prepared {
-			if prepared[i].oldDir != "" {
-				_ = removeAllForce(prepared[i].oldDir)
-			}
-		}
-		importedNames := make([]string, 0, len(imported))
-		for _, sk := range imported {
-			importedNames = append(importedNames, sk.Name)
-		}
-		res = m.syncWithOptions(lib, m.targets(), syncSkillsScope(importedNames...))
-		return m.saveLocked(lib)
-	})
-	return imported, res, err
+	}
+	importedNames := make([]string, 0, len(imported))
+	for _, sk := range imported {
+		importedNames = append(importedNames, sk.Name)
+	}
+	res := m.newSyncRound().syncWithOptions(lib, m.targets(), syncSkillsScope(importedNames...))
+	return imported, res, m.saveLocked(lib)
 }
 
 func buildReplaceSet(replaceNames []string) map[string]bool {
@@ -284,6 +436,75 @@ func newUnmanagedProblem(g *skillDirGroup, name, dst, msg string) Problem {
 	}
 }
 
+// ResolveSkillConflicts resolves multiple unmanaged skill conflicts in a single lock,
+// with one full sync pass and strict two-phase persistence to prevent problem drift.
+func (m *Manager) ResolveSkillConflicts(action string, items []SkillConflictItem) ([]SkillBackup, []SkillConflictResolution, SyncResult, error) {
+	action = strings.TrimSpace(action)
+	if action != SkillResolveActionTakeover && action != SkillResolveActionStop {
+		return nil, nil, SyncResult{}, &SkillResolveBadRequestError{
+			Err: fmt.Errorf("invalid resolve action %q (expected %q or %q)", action, SkillResolveActionTakeover, SkillResolveActionStop),
+		}
+	}
+	if len(items) == 0 {
+		return nil, nil, SyncResult{}, &SkillResolveBadRequestError{
+			Err: errors.New("at least one conflict item is required"),
+		}
+	}
+	for _, item := range items {
+		if err := validateSkillName(item.Name); err != nil {
+			return nil, nil, SyncResult{}, &SkillResolveBadRequestError{Err: err}
+		}
+		if len(uniqueSortedStrings(item.Agents)) == 0 {
+			return nil, nil, SyncResult{}, &SkillResolveBadRequestError{
+				Err: fmt.Errorf("skill %q requires at least one agent", item.Name),
+			}
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	lib, fresh, err := m.loadLocked()
+	if err != nil {
+		return nil, nil, SyncResult{}, err
+	}
+	targets := m.targets()
+	groups := groupSkillTargets(targets)
+	tasks, results := normalizeConflictTasks(items, buildGroupByAgent(groups))
+	skills := buildSkillIndex(lib)
+	if action == SkillResolveActionTakeover {
+		return m.resolveTakeoverLocked(lib, fresh, targets, skills, tasks, results)
+	}
+	return m.resolveStopLocked(lib, fresh, targets, groups, skills, tasks, results)
+}
+
+// TakeoverDiscoveredSkill imports an unregistered external skill directory from sourceAgent
+// (verifying variantID against a fresh uncached disk scan), validates every selected target
+// belongs to the discovered scope and is within comparison limits, reuses takeoverSkillGroup
+// for lossless backup + atomic swap, and rolls back on library.json save failure.
+func (m *Manager) TakeoverDiscoveredSkill(name, sourceAgent, variantID string, targetAgents []string) (SkillTakeoverResult, error) {
+	name = strings.TrimSpace(name)
+	sourceAgent = strings.TrimSpace(sourceAgent)
+	variantID = strings.TrimSpace(variantID)
+	if err := validateSkillName(name); err != nil {
+		return SkillTakeoverResult{}, err
+	}
+	if sourceAgent == "" || variantID == "" {
+		return SkillTakeoverResult{}, errors.New("sourceAgent and variantId are required")
+	}
+	selected := uniqueSortedStrings(targetAgents)
+	if len(selected) == 0 {
+		return SkillTakeoverResult{}, errors.New("at least one target agent must be selected")
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	lib, fresh, err := m.loadLocked()
+	if err != nil {
+		return SkillTakeoverResult{}, err
+	}
+	return m.takeoverDiscoveredSkillLocked(lib, fresh, name, sourceAgent, variantID, selected)
+}
+
 // TakeoverSkill backs up unmanaged skill entries for the requested agents and replaces them
 // with Clowder-managed entries, then runs a single sync pass for the batch.
 func (m *Manager) TakeoverSkill(name string, agents []string) ([]SkillBackup, SyncResult, error) {
@@ -296,52 +517,52 @@ func (m *Manager) TakeoverSkill(name string, agents []string) ([]SkillBackup, Sy
 		return nil, SyncResult{}, errors.New("at least one agent is required")
 	}
 
-	var (
-		backups []SkillBackup
-		res     SyncResult
-	)
-	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
-		sk := findSkillByName(lib, name)
-		if sk == nil {
-			return fmt.Errorf("skill %q not found", name)
-		}
-		src := m.skillPath(name)
-		if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
-			return fmt.Errorf("skill %q folder missing from library", name)
-		}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	lib, isFresh, err := m.loadLocked()
+	if err != nil {
+		return nil, SyncResult{}, err
+	}
+	var backups []SkillBackup
+	sk := findSkillByName(lib, name)
+	if sk == nil {
+		return nil, SyncResult{}, fmt.Errorf("skill %q not found", name)
+	}
+	src := m.skillPath(name)
+	if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
+		return nil, SyncResult{}, fmt.Errorf("skill %q folder missing from library", name)
+	}
 
-		targets := m.targets()
-		selected, err := resolveTakeoverGroups(targets, sk, name, reqAgents)
-		if err != nil {
-			return err
-		}
+	targets := m.targets()
+	selected, err := resolveTakeoverGroups(targets, sk, name, reqAgents)
+	if err != nil {
+		return backups, SyncResult{}, err
+	}
 
-		copyMode := lib.SkillMode == "copy"
-		backupRoot := m.backupRootDir()
-		defer m.beginRoundHashes()()
-		takeoverProblems := map[string]Problem{}
-		for _, g := range selected {
-			backup, prob := m.takeoverSkillGroup(g, name, src, backupRoot, copyMode)
-			if prob != nil {
-				takeoverProblems[g.primary.ID+"\x00"+name] = *prob
-				continue
-			}
-			if backup != nil {
-				backups = append(backups, *backup)
-			}
+	copyMode := lib.SkillMode == "copy"
+	backupRoot := m.backupRootDir()
+	round := m.newSyncRound()
+	takeoverProblems := map[string]Problem{}
+	for _, g := range selected {
+		backup, prob := round.takeoverSkillGroup(g, name, src, backupRoot, copyMode)
+		if prob != nil {
+			takeoverProblems[g.primary.ID+"\x00"+name] = *prob
+			continue
 		}
+		if backup != nil {
+			backups = append(backups, *backup)
+		}
+	}
 
-		if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
-			return err
-		}
-		res = m.syncWithOptions(lib, targets, syncGlobalSkills(name))
-		if len(takeoverProblems) > 0 {
-			res.Problems = mergeTakeoverProblems(res.Problems, takeoverProblems)
-			m.setProblemsLocked(res.Problems)
-		}
-		return m.saveLocked(lib)
-	})
-	return backups, res, err
+	if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
+		return backups, SyncResult{}, err
+	}
+	res := round.syncWithOptions(lib, targets, syncGlobalSkills(name))
+	if len(takeoverProblems) > 0 {
+		res.Problems = mergeTakeoverProblems(res.Problems, takeoverProblems)
+		m.setProblemsLocked(res.Problems)
+	}
+	return backups, res, m.saveLocked(lib)
 }
 
 func findSkillByName(lib *Library, name string) *Skill {
@@ -389,7 +610,7 @@ func resolveTakeoverGroups(targets []*Target, sk *Skill, name string, reqAgents 
 	return selected, nil
 }
 
-func (m *Manager) takeoverSkillGroup(g *skillDirGroup, name, src, backupRoot string, copyMode bool) (*SkillBackup, *Problem) {
+func (m *syncRound) takeoverSkillGroup(g *skillDirGroup, name, src, backupRoot string, copyMode bool) (*SkillBackup, *Problem) {
 	dst := filepath.Join(g.primary.SkillsDir, name)
 	fi, err := os.Lstat(dst)
 	if os.IsNotExist(err) {

@@ -185,7 +185,7 @@ func (m *Manager) removeProviderKeyProfileDirs(providerID, keyID string) {
 	if m == nil || m.vaultPath == "" || providerID == "" || keyID == "" {
 		return
 	}
-	m.forgetProviderProbe(providerID, keyID)
+	m.providers.forget(providerID, keyID)
 	for adp := range allProviderTargetSyncers() {
 		dir := m.accountProfileDir(adp, "provkey-"+providerID+"-"+keyID)
 		pmu := m.profileLock(dir)

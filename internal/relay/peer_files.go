@@ -95,9 +95,6 @@ func (rs *RoomStore) putPeerFileWithQuota(
 		ExpiresAt:         now.Add(ttl + time.Second - time.Nanosecond).Format(time.RFC3339),
 	}
 
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
 		abortUpload()
@@ -105,7 +102,7 @@ func (rs *RoomStore) putPeerFileWithQuota(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	blobSeq := rs.allocBlobSeqLocked()
+	blobSeq := rs.allocBlobSeq()
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO peer_files (file_id, uploader_device_id, recipient_device_id, size_bytes, sha256, blob_seq, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		meta.FileID, meta.UploaderDeviceID, meta.RecipientDeviceID, meta.SizeBytes, meta.SHA256, blobSeq, meta.CreatedAt, meta.ExpiresAt,
@@ -114,8 +111,8 @@ func (rs *RoomStore) putPeerFileWithQuota(
 		return PeerFileMeta{}, err
 	}
 
-	evictPaths := rs.prunePeerFilesLocked(ctx, tx, uploaderDeviceID)
-	evictPaths = append(evictPaths, rs.pruneGlobalBlobsLocked(ctx, tx, "peer", meta.FileID)...)
+	evictPaths := rs.prunePeerFilesTx(ctx, tx, uploaderDeviceID)
+	evictPaths = append(evictPaths, rs.pruneGlobalBlobsTx(ctx, tx, "peer", meta.FileID)...)
 	if err := tx.Commit(); err != nil {
 		abortUpload()
 		return PeerFileMeta{}, err
@@ -127,8 +124,6 @@ func (rs *RoomStore) putPeerFileWithQuota(
 }
 
 func (rs *RoomStore) hasPeerDirectoryEntry(ctx context.Context, deviceID string) bool {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
 	var exists int
 	err := rs.db.QueryRowContext(ctx, `SELECT 1 FROM peer_directory WHERE device_id = ?`, deviceID).Scan(&exists)
 	return err == nil && exists == 1
@@ -137,23 +132,12 @@ func (rs *RoomStore) hasPeerDirectoryEntry(ctx context.Context, deviceID string)
 // expireAll reclaims expired peer files, room files, room messages, and mailbox entries on disk
 // even when no new traffic arrives.
 func (rs *RoomStore) expireAll() {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	if rs.peerExpiry == nil {
+	rs.expiryMu.Lock()
+	defer rs.expiryMu.Unlock()
+	if rs.expiryTimer == nil {
 		return
 	}
-	defer rs.peerExpiry.Reset(rs.expiryInterval())
-	rs.expireAllLocked()
-}
-
-// expirePeerFiles retains the legacy test helper entry point while executing the unified expiry sweep.
-func (rs *RoomStore) expirePeerFiles() {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	rs.expireAllLocked()
-}
-
-func (rs *RoomStore) expireAllLocked() {
+	defer rs.expiryTimer.Reset(rs.expiryInterval())
 	now := nowUTC()
 	if rows, err := rs.db.Query("DELETE FROM peer_files WHERE expires_at <= ? RETURNING file_id", now); err == nil {
 		for rows.Next() {
@@ -183,7 +167,7 @@ func (rs *RoomStore) expireAllLocked() {
 	_, _ = rs.db.Exec("DELETE FROM webhook_items WHERE expires_at <= ?", now)
 }
 
-func (rs *RoomStore) prunePeerFilesLocked(ctx context.Context, tx *sql.Tx, uploaderDeviceID string) []string {
+func (rs *RoomStore) prunePeerFilesTx(ctx context.Context, tx *sql.Tx, uploaderDeviceID string) []string {
 	var toRemove []string
 	peerBlobDir := filepath.Join(rs.blobDir, peerFilesBlobSubdir)
 	if rs.opts.MaxBlobQuota > 0 {
@@ -224,10 +208,13 @@ func (rs *RoomStore) OpenPeerFile(ctx context.Context, fileID, requesterDeviceID
 		return nil, PeerFileMeta{}, ErrRoomFileNotFound
 	}
 
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
+	conn, err := rs.db.Conn(ctx)
+	if err != nil {
+		return nil, PeerFileMeta{}, err
+	}
+	defer conn.Close()
 	var meta PeerFileMeta
-	err := rs.db.QueryRowContext(ctx,
+	err = conn.QueryRowContext(ctx,
 		`SELECT file_id, uploader_device_id, recipient_device_id, size_bytes, sha256, created_at, expires_at FROM peer_files WHERE file_id = ?`,
 		fileID,
 	).Scan(&meta.FileID, &meta.UploaderDeviceID, &meta.RecipientDeviceID, &meta.SizeBytes, &meta.SHA256, &meta.CreatedAt, &meta.ExpiresAt)
@@ -261,10 +248,13 @@ func (rs *RoomStore) DeletePeerFile(ctx context.Context, fileID, requesterDevice
 	if !reSafeRoomIdentifier.MatchString(fileID) {
 		return ErrRoomFileNotFound
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
+	conn, err := rs.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
 	var recipient string
-	err := rs.db.QueryRowContext(ctx, `SELECT recipient_device_id FROM peer_files WHERE file_id = ?`, fileID).Scan(&recipient)
+	err = conn.QueryRowContext(ctx, `SELECT recipient_device_id FROM peer_files WHERE file_id = ?`, fileID).Scan(&recipient)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrRoomFileNotFound
 	}
@@ -274,7 +264,7 @@ func (rs *RoomStore) DeletePeerFile(ctx context.Context, fileID, requesterDevice
 	if requesterDeviceID != recipient {
 		return ErrRoomForbidden
 	}
-	if _, err := rs.db.ExecContext(ctx, `DELETE FROM peer_files WHERE file_id = ?`, fileID); err != nil {
+	if _, err := conn.ExecContext(ctx, `DELETE FROM peer_files WHERE file_id = ?`, fileID); err != nil {
 		return err
 	}
 	_ = procutil.Remove(filepath.Join(rs.blobDir, peerFilesBlobSubdir, fileID+".enc"))

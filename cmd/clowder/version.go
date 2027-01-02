@@ -15,6 +15,10 @@ var (
 	releaseRepo = "zts212653/clowder-ai"
 )
 
+func currentVersion() string { return version }
+
+func setVersionForTest(v string) { version = v }
+
 func formatVersionString() string {
 	v := strings.TrimSpace(version)
 	if v == "" {

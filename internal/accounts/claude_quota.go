@@ -239,54 +239,5 @@ func (m *Manager) observeClaudeRateLimit(owner string, info clowderruntime.Claud
 			break
 		}
 	}
-	var acc Account
-	var q AccountQuota
-	var notify func(context.Context, []AccountView)
-	var ok bool
-	var err error
-	m.withVaultLock(func() {
-		v := m.readVaultLocked()
-		m.withStateLock(func() {
-			i := findAccountIndex(v.Accounts, id, AdapterClaude)
-			cached := m.cachedLiveIDLocked(AdapterClaude)
-			if id == "" || i < 0 || v.Accounts[i].Adapter != AdapterClaude || (cached != "" && cached != id) {
-				return
-			}
-			if len(bytes.TrimSpace(liveAuth)) > 0 && !jsonRawEqual(v.Accounts[i].Auth, liveAuth) {
-				v.Accounts[i].Auth = cloneRaw(liveAuth)
-				v.Accounts[i].UpdatedAt = now
-			}
-			if len(bytes.TrimSpace(liveProf)) > 0 && !jsonRawEqual(v.Accounts[i].Profile, liveProf) {
-				v.Accounts[i].Profile = cloneRaw(liveProf)
-				v.Accounts[i].UpdatedAt = now
-			}
-			v.Accounts[i].Lapsed = ""
-			q = m.quotaLocked(id)
-			var windows []usage.QuotaWindow
-			for _, w := range q.Windows {
-				windows = append(windows, usage.QuotaWindow{Name: w.Name, Group: w.Group, UsedPercent: w.UsedPercent, SpanSeconds: w.SpanSeconds, ResetsAt: w.ResetsAt, Display: w.Display})
-			}
-			q.Windows = convertUsageWindows(usage.MergeClaudeRateLimit(windows, info, now))
-			if info.RateLimitType != "" {
-				q.ReadAt = &now // without a reading, keep the old timestamp so the next probe is not delayed
-			}
-			q.Error = ""
-			v.Accounts[i].LastQuota = &q
-			m.setQuotaLocked(id, q)
-			acc = v.Accounts[i]
-			notify = m.quotaObserver
-			ok = true
-		})
-		if ok {
-			err = m.writeVaultLocked(v)
-		}
-	})
-	if ok && err == nil && notify != nil {
-		sample := toAccountView(acc, true, q)
-		sample.Quota = &q
-		if info.RateLimitType == "" {
-			sample.Quota = &AccountQuota{} // signals login recovery without recording the old reading as a new trend point
-		}
-		notify(context.Background(), []AccountView{sample})
-	}
+	m.commitClaudeRateLimit(id, liveAuth, liveProf, info, now)
 }

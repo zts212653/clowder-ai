@@ -13,7 +13,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
-func (m *Manager) syncProjects(lib *Library, res *SyncResult, opts syncOptions, skillFilter map[string]bool) map[string]bool {
+func (m *syncRound) syncProjects(lib *Library, res *SyncResult, opts syncOptions, skillFilter map[string]bool) map[string]bool {
 	var touched map[string]bool
 	skillsOnlyScoped := opts.skipInstr && opts.skipMCP && !opts.skipSkills && skillFilter != nil
 	for _, p := range lib.Projects {
@@ -50,10 +50,10 @@ func projectTouchesSkills(p *Project, skillFilter map[string]bool) bool {
 }
 
 func (m *Manager) syncProject(lib *Library, p *Project, res *SyncResult) {
-	m.syncProjectWithOptions(lib, p, res, syncOptions{}, nil)
+	m.newSyncRound().syncProjectWithOptions(lib, p, res, syncOptions{}, nil)
 }
 
-func (m *Manager) syncProjectWithOptions(lib *Library, p *Project, res *SyncResult, opts syncOptions, skillFilter map[string]bool) {
+func (m *syncRound) syncProjectWithOptions(lib *Library, p *Project, res *SyncResult, opts syncOptions, skillFilter map[string]bool) {
 	if _, err := procutil.ValidateLocalDir(p.Dir, procutil.LocalDirOptions{Stat: libraryPathStat}); err != nil {
 		msg := "project directory does not exist"
 		if errors.Is(err, procutil.ErrPathUNCOrDevice) {
@@ -225,7 +225,7 @@ type wantProjectSkill struct {
 	forceCopy bool
 }
 
-func (m *Manager) syncProjectSkills(lib *Library, p *Project, skillFilter map[string]bool, res *SyncResult) {
+func (m *syncRound) syncProjectSkills(lib *Library, p *Project, skillFilter map[string]bool, res *SyncResult) {
 	wanted := collectWantedProjectSkills(lib, p, skillFilter)
 	var untouched, retained []string
 
@@ -290,7 +290,7 @@ func collectWantedProjectSkills(lib *Library, p *Project, skillFilter map[string
 	return wanted
 }
 
-func (m *Manager) placeProjectSkills(projectDir string, wanted map[string]wantProjectSkill, madeSet map[string]bool, res *SyncResult) []string {
+func (m *syncRound) placeProjectSkills(projectDir string, wanted map[string]wantProjectSkill, madeSet map[string]bool, res *SyncResult) []string {
 	rels := make([]string, 0, len(wanted))
 	for rel := range wanted {
 		rels = append(rels, rel)
@@ -547,4 +547,47 @@ func (m *Manager) removeProject(lib *Library, dir string) (SyncResult, error) {
 	}
 	lib.Projects = slices.Delete(lib.Projects, idx, idx+1)
 	return res, nil
+}
+
+var libraryPathStat = os.Stat
+
+func validateLibraryProjectDir(dir, homeDir string) (string, error) {
+	res, err := procutil.ValidateLocalDir(dir, procutil.LocalDirOptions{
+		ExpandHome:    true,
+		HomeDir:       homeDir,
+		AllowRelative: true,
+		Stat:          libraryPathStat,
+	})
+	if err != nil {
+		trimmed := strings.TrimSpace(dir)
+		switch {
+		case errors.Is(err, procutil.ErrPathEmpty):
+			return "", errors.New("project directory is required")
+		case errors.Is(err, procutil.ErrPathUNCOrDevice):
+			return "", fmt.Errorf("UNC, device, and remote file:// paths are not supported: %s", trimmed)
+		case errors.Is(err, procutil.ErrPathIsRoot):
+			return "", fmt.Errorf("cannot register filesystem or drive root as a project: %s", trimmed)
+		case errors.Is(err, procutil.ErrPathNotDir), errors.Is(err, os.ErrNotExist):
+			return "", fmt.Errorf("directory %q does not exist", expandHome(trimmed, homeDir))
+		default:
+			return "", err
+		}
+	}
+	return res.Path, nil
+}
+
+func findOrAddProject(lib *Library, absDir string) *Project {
+	absDir = filepath.Clean(absDir)
+	for _, p := range lib.Projects {
+		if sameCanonicalProjectPath(p.Dir, absDir) {
+			return p
+		}
+	}
+	p := &Project{
+		Dir:     absDir,
+		Skills:  map[string][]string{},
+		Servers: map[string][]string{},
+	}
+	lib.Projects = append(lib.Projects, p)
+	return p
 }

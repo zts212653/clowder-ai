@@ -99,10 +99,7 @@ type slotTurnState struct {
 	activeSeg            *runSegment
 	activeParallel       *parallelGroup
 	activeReturnTo       string
-	activeFriendDeviceID string
-	activeFriendThreadID string
-	activeDeviceID       string
-	activeDeviceThreadID string
+	thread               turnThread
 	dmSentTargets        map[slotKey]bool
 	pingReason           string
 	pendingAction        *store.ActionIntent
@@ -165,6 +162,22 @@ func (s *agentSlot) closeHandleReadyLocked() {
 // per-(topic, agent) slot scheduling, mid-turn Steer & peer DM delivery,
 // 4-state topic transitions, and SSE broadcast.
 // TurnAccountBinding describes the account credentials and provenance resolved for one agent turn.
+
+func (e *Engine) interruptQueueLocked(s *agentSlot) {
+	for _, pending := range s.queue {
+		e.finishLocked(pending, store.StatusInterrupted, false)
+	}
+	s.queue = nil
+}
+
+func (s *agentSlot) hasQueued() bool { return len(s.queue) > 0 }
+
+func (s *agentSlot) queuedHead() (queuedTask, bool) {
+	if len(s.queue) == 0 {
+		return queuedTask{}, false
+	}
+	return s.queue[0], true
+}
 
 func (e *Engine) isAgentActive(topicID, agentID string) bool {
 	e.mu.Lock()
@@ -712,27 +725,22 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 	if handleReady == nil {
 		handleReady = make(chan struct{})
 	}
-	friendDevID, friendThreadID := extractFriendTriggerContext(task.trigger)
-	devID, devThreadID := extractDeviceTriggerContext(task.trigger)
 	prevCrossTopicDM := s.lastCrossTopicDM
 	nextCrossTopicDM := isCrossTopicDMTask(task)
 	s.lastChannel, s.lastReturnTo, s.lastCrossTopicDM = "", "", false
 	s.slotTurnState = slotTurnState{
-		active:               cancel,
-		handleReady:          handleReady,
-		activeChannel:        task.replyChannel,
-		activeCrossTopicDM:   nextCrossTopicDM,
-		activeTriggerID:      task.trigger.ID,
-		activeParallel:       task.parallel,
-		activeReturnTo:       task.returnToAgentID,
-		activeFriendDeviceID: friendDevID,
-		activeFriendThreadID: friendThreadID,
-		activeDeviceID:       devID,
-		activeDeviceThreadID: devThreadID,
-		dmSentTargets:        map[slotKey]bool{},
-		startedAt:            time.Now().UTC(),
-		lastActivity:         "启动中",
-		hopDepth:             task.hopDepth,
+		active:             cancel,
+		handleReady:        handleReady,
+		activeChannel:      task.replyChannel,
+		activeCrossTopicDM: nextCrossTopicDM,
+		activeTriggerID:    task.trigger.ID,
+		activeParallel:     task.parallel,
+		activeReturnTo:     task.returnToAgentID,
+		thread:             messageThread(task.trigger),
+		dmSentTargets:      map[slotKey]bool{},
+		startedAt:          time.Now().UTC(),
+		lastActivity:       "启动中",
+		hopDepth:           task.hopDepth,
 	}
 	e.mu.Unlock()
 	if prevCrossTopicDM != nextCrossTopicDM {

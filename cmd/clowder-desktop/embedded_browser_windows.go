@@ -46,31 +46,27 @@ func installBrowser(b *desktopBridge, win *application.WebviewWindow) {
 	browser = &browserHost{
 		win:    win,
 		bridge: b,
-		tabs:   make(map[string]*browserTab),
 	}
+	browser.initTabs()
 	b.setEmbeddedHandler(browser.command)
-	b.mu.Lock()
-	if !b.closed {
-		browser.connect(b.browserShell)
-		b.browserStop = browser.stop
+	if shell, ok := b.browserShellForAttach(false); ok {
+		browser.connect(shell)
+		b.setBrowserStop(browser.stop)
 	}
-	b.mu.Unlock()
 	// Browser tabs are session-only. A main document reload unmounts React
 	// without guaranteeing cleanup effects or outstanding HTTP calls run.
 	win.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) {
 		application.InvokeAsync(func() {
-			if browser.closed || len(browser.tabs) == 0 {
+			if browser.closed || !browser.hasTabs() {
 				return
 			}
 			browser.hide()
-			for _, t := range browser.tabs {
+			for _, t := range browser.allTabs() {
 				t.dispose()
 			}
 		})
 	})
 }
-
-func (t *browserTab) live() bool { return t.host.tabs[t.TabID] == t }
 
 func (t *browserTab) emit() {
 	if !t.live() {
@@ -93,7 +89,7 @@ func (t *browserTab) fail(err error) {
 }
 
 func (t *browserTab) dispose() {
-	delete(t.host.tabs, t.TabID)
+	t.host.removeTab(t.TabID)
 	t.detachRelay()
 	if t.suspend != nil {
 		t.suspend.Stop()
@@ -113,29 +109,11 @@ func (t *browserTab) dispose() {
 	}
 }
 
-func (h *browserHost) choices() []browserChoice {
-	candidates := make([]browserEvictionCandidate, 0, len(h.tabs))
-	for _, t := range h.tabs {
-		if t.Owner != "" {
-			continue
-		}
-		candidates = append(candidates, browserEvictionCandidate{
-			TabID:  t.TabID,
-			Title:  t.Title,
-			URL:    t.URL,
-			Pinned: t.pinned,
-			Used:   t.used,
-		})
-	}
-	return selectBrowserEvictionChoices(candidates)
-}
-
 func (h *browserHost) hide() {
 	if h.child != 0 {
 		w.ShowWindow(h.child, w.SW_HIDE)
 	}
-	t := h.active
-	h.active = nil
+	t := h.clearActiveTab()
 	h.focused = false
 	h.restore = false
 	if t == nil || t.ctrl == nil {
@@ -153,13 +131,13 @@ func (t *browserTab) scheduleSuspend() {
 	if t.suspend != nil {
 		t.suspend.Stop()
 	}
-	if t.ext != nil && t.Operation == "" && t.Owner == "" && h.active != t {
+	if t.ext != nil && t.Operation == "" && t.Owner == "" && !h.isActiveTab(t) {
 		t.suspend = time.AfterFunc(4*time.Second, func() {
 			if application.Get() == nil {
 				return
 			}
 			application.InvokeAsync(func() {
-				if !t.live() || h.active == t || t.Loading || t.Operation != "" || t.Owner != "" {
+				if !t.live() || h.isActiveTab(t) || t.Loading || t.Operation != "" || t.Owner != "" {
 					return
 				}
 				cb := callback(func(hr uintptr, _ *wvObject) {
@@ -179,7 +157,7 @@ func (t *browserTab) scheduleSuspend() {
 }
 
 func (h *browserHost) layout() error {
-	t := h.tabs[h.view.TabID]
+	t := h.tabByID(h.view.TabID)
 	if h.hidden || h.view.Action != "present" || t == nil || t.ctrl == nil {
 		h.hide()
 		return nil
@@ -190,8 +168,8 @@ func (h *browserHost) layout() error {
 		h.hide()
 		return nil
 	}
-	if h.active != t {
-		if h.active != nil {
+	if !h.isActiveTab(t) {
+		if h.activeTab() != nil {
 			h.hide()
 		}
 		if t.suspend != nil {
@@ -202,7 +180,7 @@ func (h *browserHost) layout() error {
 				log.Printf("WebView2 Resume: %v", err)
 			}
 		}
-		h.active = t
+		h.setActiveTab(t)
 		t.used = time.Now()
 	}
 	dx, dy := r[2]-r[0], r[3]-r[1]
@@ -242,7 +220,7 @@ func (h *browserHost) start() error {
 		}
 		h.env = env
 		h.overlay = overlay
-		for _, t := range h.tabs {
+		for _, t := range h.allTabs() {
 			if err != nil {
 				t.fail(err)
 			} else {
@@ -299,7 +277,7 @@ func (h *browserHost) command(c browserCommand) (browserState, error) {
 	if h.closed {
 		return empty, fmt.Errorf("browser closed")
 	}
-	t := h.tabs[c.TabID]
+	t := h.tabByID(c.TabID)
 	switch c.Action {
 	case "create", "navigate":
 		u, err := h.target(c.URL)
@@ -359,7 +337,7 @@ func (h *browserHost) command(c browserCommand) (browserState, error) {
 		return t.snapshot(), nil
 	case "destroy":
 		if t != nil {
-			if t == h.active {
+			if h.isActiveTab(t) {
 				h.hide()
 			}
 			t.dispose()
@@ -400,7 +378,7 @@ func browserWindowProc(hwnd uintptr, msg uint32, wp, lp uintptr) (uintptr, bool)
 			h.stop()
 		}
 		h.hide()
-		for _, t := range h.tabs {
+		for _, t := range h.allTabs() {
 			t.dispose()
 		}
 		h.env.release()
@@ -425,7 +403,7 @@ func browserWindowProc(hwnd uintptr, msg uint32, wp, lp uintptr) (uintptr, bool)
 			w.PostMessage(h.parent, browserKeyMessage, 0, 0)
 		}
 	case browserKeyMessage:
-		t := h.active
+		t := h.activeTab()
 		if wp == 0 {
 			if h.restore && t != nil {
 				h.restore = false

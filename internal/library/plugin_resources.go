@@ -3,7 +3,6 @@ package library
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -15,94 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/meow-club/clowder-ai-air"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
-
-type builtinSkillSpec struct {
-	name string
-	src  fs.FS
-}
-
-// SyncBuiltinSkills seeds each bundled skill once and refreshes only owned copies.
-func (m *Manager) SyncBuiltinSkills() (res SyncResult, err error) {
-	err = m.withLockedLibrary(func(lib *Library, fresh bool) (lockErr error) {
-		specs := m.builtinSkills
-		if specs == nil {
-			src, sErr := fs.Sub(clowder.EmbeddedBuiltinSkills, ".agents/skills/rsi-evolution")
-			if sErr != nil {
-				return sErr
-			}
-			specs = []builtinSkillSpec{{"rsi-evolution", src}}
-		}
-		seeded := len(lib.SeededBuiltinSkills)
-		var changed, created []string
-		defer func() {
-			for _, dir := range created {
-				lockErr = errors.Join(lockErr, removeAllForce(dir))
-			}
-		}()
-		for _, spec := range specs {
-			name, src := spec.name, spec.src
-			dst, source := m.skillPath(name), "builtin:"+name
-			sk := findSkillByName(lib, name)
-			first := !slices.Contains(lib.SeededBuiltinSkills, name)
-			if first {
-				lib.SeededBuiltinSkills = append(lib.SeededBuiltinSkills, name)
-				if sk != nil {
-					continue
-				}
-				if _, sErr := os.Lstat(dst); sErr == nil {
-					continue
-				} else if !os.IsNotExist(sErr) {
-					return sErr
-				}
-				lib.Skills = append(lib.Skills, Skill{Name: name, Source: source, AllAgents: true, Agents: []string{}})
-				sk = &lib.Skills[len(lib.Skills)-1]
-			} else if sk == nil || sk.Source != source || sk.PluginID != "" {
-				continue // Deleted or taken over by the user or a plugin.
-			}
-			b, rErr := fs.ReadFile(src, "SKILL.md")
-			if rErr != nil {
-				return rErr
-			}
-			_, desc, _ := parseSkillMeta(b)
-			same, mErr := skillDirsMatch(src, dst)
-			if mErr != nil {
-				return mErr
-			}
-			if same && sk.Description == desc {
-				continue
-			}
-			if rErr := m.replaceSkillDirWith(dst, name, func(stage string) error { return os.CopyFS(stage, src) }); rErr != nil {
-				return rErr
-			}
-			if first {
-				created = append(created, dst)
-			}
-			sk.Description, sk.UpdatedAt = desc, time.Now().UTC().Format(time.RFC3339)
-			changed = append(changed, name)
-		}
-		if len(changed) == 0 && len(lib.SeededBuiltinSkills) == seeded {
-			return nil
-		}
-		if mErr := m.materializeFreshBuiltinsLocked(lib, fresh); mErr != nil {
-			return mErr
-		}
-		if len(lib.SeededBuiltinSkills) != seeded {
-			if sErr := m.saveLocked(lib); sErr != nil {
-				return sErr
-			}
-			created = nil // Ownership is durable before any CLI receives the skill.
-		}
-		if len(changed) == 0 {
-			return nil
-		}
-		res = m.syncWithOptions(lib, m.targets(), syncOptions{skipInstr: true, skipMCP: true, skillNames: changed, refresh: true})
-		return m.saveLocked(lib)
-	})
-	return res, err
-}
 
 // PluginBundledSkill describes a skill directory provided by an active plugin.
 type PluginBundledSkill struct {
@@ -131,59 +44,6 @@ type PluginBundledMCP struct {
 type PluginBundledResources struct {
 	Skills     []PluginBundledSkill
 	MCPServers []PluginBundledMCP
-}
-
-// SyncPluginResources reconciles all plugin-owned skills and MCP servers in the native
-// library in a single atomic pass. User-owned items (PluginID == "") are never overwritten,
-// unchanged plugin items are a fast no-op, and items from disabled or uninstalled plugins
-// are removed and withdrawn from all synced agents.
-func (m *Manager) SyncPluginResources(desired PluginBundledResources) (SyncResult, error) {
-	desiredSkills := indexValidPluginSkills(desired.Skills)
-	desiredMCP := indexValidPluginMCP(desired.MCPServers)
-
-	var (
-		res        SyncResult
-		mcpChanged bool
-		noChange   bool
-	)
-	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
-		changedSkills, err := m.reconcilePluginSkillsLocked(lib, desiredSkills)
-		if err != nil {
-			return err
-		}
-		mcpChanged = reconcilePluginMCPLocked(lib, desiredMCP)
-		if len(changedSkills) == 0 && !mcpChanged {
-			noChange = true
-			return nil
-		}
-		if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
-			return err
-		}
-		res = m.syncWithOptions(lib, m.targets(), syncOptions{
-			skipInstr:  true,
-			skipMCP:    !mcpChanged,
-			skipSkills: len(changedSkills) == 0,
-			skillNames: changedSkills,
-		})
-		return m.saveLocked(lib)
-	})
-	if err != nil {
-		return res, err
-	}
-	if noChange {
-		_, backfillRes, backfillErr := m.SyncIfMissingForAllAgents()
-		return backfillRes, backfillErr
-	}
-	if mcpChanged {
-		m.notifyRouterChanged()
-	}
-	if _, backfillRes, backfillErr := m.SyncIfMissingForAllAgents(); backfillErr != nil {
-		return res, backfillErr
-	} else {
-		res.Changed += backfillRes.Changed
-		res.Problems = append(res.Problems, backfillRes.Problems...)
-	}
-	return res, nil
 }
 
 func indexValidPluginSkills(desired []PluginBundledSkill) map[string]PluginBundledSkill {

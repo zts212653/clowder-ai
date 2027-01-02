@@ -687,77 +687,109 @@ func (u *desktopUpdater) tryRestartNow(install *updater.DesktopInstall, tag stri
 	u.quitForRelaunch()
 }
 
-func (u *desktopUpdater) preparePlannedRestart(ctx context.Context, backendURL, reason string) error {
-	if u.preparePlannedRestartFn != nil {
-		return u.preparePlannedRestartFn(ctx, reason)
-	}
-	if strings.TrimSpace(backendURL) != "" {
-		_, err := handoff.RequestPlannedRestart(ctx, backendURL, handoff.PlannedRestartRequest{Reason: reason})
-		return err
-	}
-	return nil
+func (u *desktopUpdater) SetDataPath(dataPath string) {
+	u.mu.Lock()
+	u.dataPath = strings.TrimSpace(dataPath)
+	u.mu.Unlock()
 }
 
-func (u *desktopUpdater) clearPlannedRestart(ctx context.Context, backendURL string) error {
-	if u.clearPlannedRestartFn != nil {
-		return u.clearPlannedRestartFn(ctx)
+func (u *desktopUpdater) StopIdleWatcher() {
+	u.mu.Lock()
+	cancel := u.idleCancel
+	u.idleCancel = nil
+	u.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
-	if strings.TrimSpace(backendURL) != "" {
-		return handoff.ClearPlannedRestart(ctx, backendURL)
-	}
-	return nil
 }
 
-func (u *desktopUpdater) scheduleRelaunch(install *updater.DesktopInstall, delay time.Duration) error {
-	if u.scheduleRelaunchFn != nil {
-		return u.scheduleRelaunchFn(install, delay)
+func (u *desktopUpdater) armIdleWatchState() (context.Context, context.CancelFunc, time.Duration, int) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.idleCancel != nil {
+		u.idleCancel()
 	}
-	return updater.ScheduleDesktopRelaunch(install, delay)
+	watchCtx, cancel := context.WithCancel(context.Background())
+	u.idleCancel = cancel
+	pollInterval := u.idlePollInterval
+	if pollInterval <= 0 {
+		pollInterval = defaultIdlePollInterval
+	}
+	stableTicks := u.idleStableTicks
+	if stableTicks <= 0 {
+		stableTicks = defaultIdleStableTicks
+	}
+	return watchCtx, cancel, pollInterval, stableTicks
 }
 
-// quitForRelaunch terminates the outgoing desktop process cleanly after a
-// relauncher has been scheduled, armed with a bounded watchdog so a stalled
-// UI/WebView2/background teardown can never leave the relauncher blocked on
-// the OS single-instance lock.
-func (u *desktopUpdater) quitForRelaunch() {
-	u.StopIdleWatcher()
-	if u.quitting != nil {
-		u.quitting.Store(true)
-	}
-	if u.forceExitFn != nil {
-		timeout := u.quitWatchdogTimeout
-		if timeout <= 0 {
-			timeout = defaultQuitWatchdogTimeout
+func (u *desktopUpdater) quietRestartTarget() (string, *application.WebviewWindow) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.dataPath, u.mainWin
+}
+
+func (u *desktopUpdater) setWaitingIdleWorkingTopics(working []string) {
+	u.updateStatus(func(st *updater.UpdateStatus) {
+		if st.State == updater.UpdateStateWaitingIdle {
+			st.WorkingTopics = working
 		}
-		exitFn := u.forceExitFn
-		backendURL, attached := u.getBackend()
-		keepBackend := u.keepBackendOnQuit != nil && u.keepBackendOnQuit.Load()
-		go func() {
-			timer := time.NewTimer(timeout)
-			defer timer.Stop()
-			<-timer.C
-			log.Printf("warn: desktop quit exceeded %s during update relaunch; forcing exit so updated app can start", timeout)
-			releaseDesktopInstance()
-			if !keepBackend && !attached && strings.TrimSpace(backendURL) != "" {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_ = handoff.RequestShutdown(ctx, backendURL, "desktop update relaunch timeout")
-				cancel()
+	})
+}
+
+func (u *desktopUpdater) makeProgressHandler(tag string) func(updater.UpdateProgress) {
+	var lastEmitted *updater.UpdateProgress
+	return func(p updater.UpdateProgress) {
+		var (
+			emitFull bool
+			fullSnap updater.UpdateStatus
+			fullCB   func(updater.UpdateStatus)
+			emitLite bool
+			liteEv   updater.UpdateProgressEvent
+			liteCB   func(updater.UpdateProgressEvent)
+			newMenu  string
+		)
+		u.mu.Lock()
+		if !u.busy || (u.status.State != updater.UpdateStateDownloading && u.status.State != updater.UpdateStateInstalling) {
+			u.mu.Unlock()
+			return
+		}
+		nextState := updater.StateForProgressPhase(p.Phase)
+		stateChanged := u.status.State != nextState
+		emitFull, emitLite = updater.ShouldEmitProgress(u.status.Progress, lastEmitted, p, stateChanged)
+		if !emitFull && !emitLite {
+			u.mu.Unlock()
+			return
+		}
+		cp := p
+		lastEmitted = &cp
+		u.status.State = nextState
+		u.status.Progress = &cp
+		if stateChanged {
+			if nextState == updater.UpdateStateInstalling {
+				newMenu = dt("正在安装更新 "+tag+"…", "Installing "+tag+"…")
+			} else {
+				newMenu = dt("正在下载更新 "+tag+"…", "Downloading "+tag+"…")
 			}
-			exitFn(0)
-		}()
+		}
+		if emitFull {
+			fullSnap = u.copyStatusLocked()
+			fullCB = u.onStateChange
+		} else {
+			liteEv = updater.UpdateProgressEvent{Progress: &cp}
+			liteCB = u.onProgress
+		}
+		u.mu.Unlock()
+		if newMenu != "" {
+			u.setMenuLabel(newMenu, false)
+		}
+		if emitFull && fullCB != nil {
+			fullCB(fullSnap)
+		} else if emitLite && liteCB != nil {
+			liteCB(liteEv)
+		}
 	}
-	if u.quitAppFn != nil {
-		u.quitAppFn()
-		return
-	}
-	if u.app != nil {
-		win := u.mainWin
-		app := u.app
-		application.InvokeAsync(func() {
-			if win != nil {
-				win.Hide()
-			}
-			app.Quit()
-		})
-	}
+}
+
+func formatDesktopUpdateError(phase updater.UpdateProgressPhase, err error) string {
+	return updater.FormatUpdateError(phase, err, dt)
 }

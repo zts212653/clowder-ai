@@ -18,6 +18,8 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+func (s *Server) socialManager() *friends.SocialManager { return s.remoteState.social }
+
 // SetSocialManager attaches the local Cat Social manager.
 func (s *Server) SetSocialManager(mgr *friends.SocialManager) {
 	s.remoteState.social = mgr

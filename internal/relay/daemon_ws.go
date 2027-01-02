@@ -178,28 +178,14 @@ func (m *Manager) dispatchWS(ctx context.Context, conn *websocket.Conn, sess *da
 		reqCtx = WithDirectTunnel(reqCtx)
 	}
 
-	sess.mu.Lock()
-	if sess.closed {
-		sess.mu.Unlock()
+	if !sess.registerWS(tf.ID, wc) {
 		wc.closeLocal()
 		return
 	}
-	if sess.wsConns == nil {
-		sess.wsConns = make(map[string]*tunnelWSConn)
-	}
-	if prev := sess.wsConns[tf.ID]; prev != nil {
-		prev.closeLocal()
-	}
-	sess.wsConns[tf.ID] = wc
-	sess.mu.Unlock()
 
 	work.Go(func() {
 		defer func() {
-			sess.mu.Lock()
-			if sess.wsConns != nil && sess.wsConns[tf.ID] == wc {
-				delete(sess.wsConns, tf.ID)
-			}
-			sess.mu.Unlock()
+			sess.unregisterWS(tf.ID, wc)
 			wc.Close("")
 		}()
 		handler(reqCtx, tf.Path, wc)
@@ -210,9 +196,7 @@ func (m *Manager) handleWSMsg(sess *daemonSession, tf TunnelFrame) {
 	if tf.ID == "" || !sess.isOwnedNode {
 		return
 	}
-	sess.mu.Lock()
-	wc := sess.wsConns[tf.ID]
-	sess.mu.Unlock()
+	wc := sess.getWS(tf.ID)
 	if wc == nil {
 		return
 	}
@@ -236,13 +220,7 @@ func (m *Manager) handleWSClose(sess *daemonSession, tf TunnelFrame) {
 	if tf.ID == "" {
 		return
 	}
-	sess.mu.Lock()
-	wc := sess.wsConns[tf.ID]
-	if wc != nil {
-		delete(sess.wsConns, tf.ID)
-	}
-	sess.mu.Unlock()
-	if wc != nil {
+	if wc := sess.takeWS(tf.ID); wc != nil {
 		wc.notifyOnce.Do(func() {}) // Peer initiated close; avoid echoing ws_close back.
 		wc.closeLocal()
 	}

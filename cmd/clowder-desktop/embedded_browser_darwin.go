@@ -269,28 +269,25 @@ func installBrowser(b *desktopBridge, win *application.WebviewWindow) {
 		win:    win,
 		bridge: b,
 		native: &cgoDarwinBrowserNative{},
-		tabs:   make(map[string]*browserTab),
 	}
+	browser.initTabs()
 	b.setEmbeddedHandler(browser.command)
 
 	if win == nil {
 		return
 	}
-	b.mu.Lock()
-	if !b.closed && b.browserShell != nil {
-		browser.connect(b.browserShell)
+	if shell, ok := b.browserShellForAttach(true); ok {
+		browser.connect(shell)
 		h := browser
-		b.browserStop = func() {
+		b.setBrowserStop(func() {
 			h.stop()
-			// Close holds the bridge mutex. Queue disposal outside that lock.
 			go func() {
 				if application.Get() != nil {
 					application.InvokeAsync(h.shutdown)
 				}
 			}()
-		}
+		})
 	}
-	b.mu.Unlock()
 	// Browser tabs are session-only. A main document reload unmounts React
 	// without guaranteeing cleanup effects or outstanding HTTP calls run.
 	win.OnWindowEvent(events.Mac.WebViewDidFinishNavigation, func(*application.WindowEvent) {
@@ -321,7 +318,7 @@ func installBrowser(b *desktopBridge, win *application.WebviewWindow) {
 	})
 	win.OnWindowEvent(events.Common.WindowDidResize, func(*application.WindowEvent) {
 		application.InvokeAsync(func() {
-			if !browser.closed && browser.active != nil {
+			if !browser.closed && browser.activeTab() != nil {
 				_ = browser.layout()
 			}
 		})
@@ -338,8 +335,6 @@ func embeddedBrowserHandleReload() bool {
 	return h.native.ReloadIfFocused()
 }
 
-func (t *browserTab) live() bool { return t.host != nil && t.host.tabs[t.TabID] == t }
-
 func (t *browserTab) emit() {
 	if !t.live() {
 		return
@@ -353,7 +348,7 @@ func (t *browserTab) emit() {
 }
 
 func (t *browserTab) dispose() {
-	delete(t.host.tabs, t.TabID)
+	t.host.removeTab(t.TabID)
 	t.detachRelay()
 	if t.suspend != nil {
 		t.suspend.Stop()
@@ -381,11 +376,11 @@ func (h *browserHost) shutdown() {
 }
 
 func (h *browserHost) resetSessionTabs() {
-	if h == nil || h.closed || len(h.tabs) == 0 {
+	if h == nil || h.closed || !h.hasTabs() {
 		return
 	}
 	h.hide()
-	for _, t := range h.tabs {
+	for _, t := range h.allTabs() {
 		t.dispose()
 	}
 }
@@ -424,23 +419,6 @@ func (h *browserHost) start() error {
 	return nil
 }
 
-func (h *browserHost) choices() []browserChoice {
-	candidates := make([]browserEvictionCandidate, 0, len(h.tabs))
-	for _, t := range h.tabs {
-		if t.Owner != "" {
-			continue
-		}
-		candidates = append(candidates, browserEvictionCandidate{
-			TabID:  t.TabID,
-			Title:  t.Title,
-			URL:    t.URL,
-			Pinned: t.pinned,
-			Used:   t.used,
-		})
-	}
-	return selectBrowserEvictionChoices(candidates)
-}
-
 func darwinContentFrame(r [4]int32, originX, originY, hostHeight int32, flipped bool) (x, y, w, h int32) {
 	x = originX + r[0]
 	w = r[2] - r[0]
@@ -457,15 +435,14 @@ func (h *browserHost) hide() {
 	if h.started && h.native != nil {
 		h.native.HideAll()
 	}
-	t := h.active
-	h.active = nil
+	t := h.clearActiveTab()
 	if t != nil {
 		t.scheduleSuspend()
 	}
 }
 func (t *browserTab) scheduleSuspend() {
 	h := t.host
-	if h.active == t || !t.created || t.Owner != "" || t.Operation != "" {
+	if h.isActiveTab(t) || !t.created || t.Owner != "" || t.Operation != "" {
 		return
 	}
 	if t.suspend != nil {
@@ -476,7 +453,7 @@ func (t *browserTab) scheduleSuspend() {
 			return
 		}
 		application.InvokeAsync(func() {
-			if !t.live() || h.closed || h.active == t || t.Owner != "" || t.Operation != "" || t.Loading || h.native == nil {
+			if !t.live() || h.closed || h.isActiveTab(t) || t.Owner != "" || t.Operation != "" || t.Loading || h.native == nil {
 				return
 			}
 			h.native.SetMediaSuspended(t.TabID, true)
@@ -485,7 +462,7 @@ func (t *browserTab) scheduleSuspend() {
 }
 
 func (h *browserHost) layout() error {
-	t := h.tabs[h.view.TabID]
+	t := h.tabByID(h.view.TabID)
 	if h.hidden || h.view.Action != "present" || t == nil || !t.created || !h.started || h.native == nil {
 		h.hide()
 		return nil
@@ -500,15 +477,15 @@ func (h *browserHost) layout() error {
 		h.hide()
 		return nil
 	}
-	if h.active != t {
-		if h.active != nil {
+	if !h.isActiveTab(t) {
+		if h.activeTab() != nil {
 			h.hide()
 		}
 		if t.suspend != nil {
 			t.suspend.Stop()
 			t.suspend = nil
 		}
-		h.active = t
+		h.setActiveTab(t)
 		t.used = time.Now()
 	}
 	x, y, w, height := darwinContentFrame(r, ox, oy, hh, flipped)
@@ -532,7 +509,7 @@ func (h *browserHost) handleEvent(ev darwinEBEvent) {
 	if h == nil || h.closed {
 		return
 	}
-	t := h.tabs[ev.TabID]
+	t := h.tabByID(ev.TabID)
 	if t == nil || !t.live() {
 		return
 	}
@@ -633,7 +610,7 @@ func (h *browserHost) command(c browserCommand) (browserState, error) {
 	if h.closed {
 		return empty, fmt.Errorf("browser closed")
 	}
-	t := h.tabs[c.TabID]
+	t := h.tabByID(c.TabID)
 	switch c.Action {
 	case "list", "clean_managed":
 		if c.Action == "clean_managed" {
@@ -700,7 +677,7 @@ func (h *browserHost) command(c browserCommand) (browserState, error) {
 		return t.snapshot(), nil
 	case "destroy":
 		if t != nil {
-			if t == h.active {
+			if h.isActiveTab(t) {
 				h.hide()
 			}
 			t.dispose()
