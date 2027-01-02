@@ -32,8 +32,9 @@ func (b *syncLogBuffer) String() string {
 }
 
 func TestDiscardedHandoffOnTurnErrorLogsAndNotifies(t *testing.T) {
+	t.Parallel()
 	var logBuf syncLogBuffer
-	restoreLog := applog.SetOutputForTest(&logBuf)
+	restoreLog := applog.AddOutputTapForTest(func(line string) { _, _ = logBuf.Write([]byte(line + "\n")) })
 	defer restoreLog()
 
 	var dispatched atomic.Int32
@@ -90,8 +91,9 @@ func TestDiscardedHandoffOnTurnErrorLogsAndNotifies(t *testing.T) {
 }
 
 func TestDiscardedHandoffOnTurnReplaceInterruptLogsAndNotifies(t *testing.T) {
+	t.Parallel()
 	var logBuf syncLogBuffer
-	restoreLog := applog.SetOutputForTest(&logBuf)
+	restoreLog := applog.AddOutputTapForTest(func(line string) { _, _ = logBuf.Write([]byte(line + "\n")) })
 	defer restoreLog()
 
 	handoffRegistered := make(chan struct{})

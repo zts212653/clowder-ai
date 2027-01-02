@@ -33,6 +33,7 @@ func occupyCLILoopbackPort(t *testing.T) (net.Listener, string, int) {
 }
 
 func TestDaemonStartStatusUsesChildStateAddress(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows loopback port fallback")
 	}

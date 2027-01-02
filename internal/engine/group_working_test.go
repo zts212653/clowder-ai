@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -11,84 +12,48 @@ import (
 
 func TestStartGroupTurnWorkingHeartbeatAndOrderedStop(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{}
+		e.hooks.turns.groupWorkingHeartbeat = 20 * time.Millisecond
 
-	e := &Engine{}
-	e.hooks.turns.groupWorkingHeartbeat = 20 * time.Millisecond
+		var mu sync.Mutex
+		var events []bool
 
-	var mu sync.Mutex
-	var events []bool
-	started := make(chan struct{}, 1)
-	refreshed := make(chan struct{}, 1)
-	finished := make(chan struct{}, 1)
+		e.SetGroupTurnHooks(func(ctx context.Context, topicID string, agent store.Agent, working bool) {
+			mu.Lock()
+			events = append(events, working)
+			mu.Unlock()
+		}, nil)
 
-	e.SetGroupTurnHooks(func(ctx context.Context, topicID string, agent store.Agent, working bool) {
+		stop := e.startGroupTurnWorking("topic-1", store.Agent{ID: "banban", Name: "斑斑"})
+		synctest.Wait()
+		// Advance past 2 heartbeat intervals so initial + 2 heartbeats fire deterministically.
+		time.Sleep(45 * time.Millisecond)
+		synctest.Wait()
+
+		// Idempotent stop must emit exactly one trailing working=false after all working=true calls.
+		stop()
+		stop()
+		synctest.Wait()
+
+		// Advance past several more intervals to prove nothing fires after stop.
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+
 		mu.Lock()
-		events = append(events, working)
-		trueCount := 0
-		for _, w := range events {
-			if w {
-				trueCount++
+		defer mu.Unlock()
+		if len(events) < 4 {
+			t.Fatalf("expected >=4 events (initial + >=2 heartbeats + final false), got %v", events)
+		}
+		for i := 0; i < len(events)-1; i++ {
+			if !events[i] {
+				t.Fatalf("unexpected working=false at index %d before end: %v", i, events)
 			}
 		}
-		mu.Unlock()
-		if working {
-			if trueCount == 1 {
-				select {
-				case started <- struct{}{}:
-				default:
-				}
-			}
-			if trueCount >= 3 {
-				select {
-				case refreshed <- struct{}{}:
-				default:
-				}
-			}
-			return
+		if events[len(events)-1] {
+			t.Fatalf("expected final event to be working=false, got %v", events)
 		}
-		select {
-		case finished <- struct{}{}:
-		default:
-		}
-	}, nil)
-
-	stop := e.startGroupTurnWorking("topic-1", store.Agent{ID: "banban", Name: "斑斑"})
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for initial working=true")
-	}
-	select {
-	case <-refreshed:
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for heartbeat refresh working=true")
-	}
-
-	// Idempotent stop must emit exactly one trailing working=false after all working=true calls.
-	stop()
-	stop()
-	select {
-	case <-finished:
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for trailing working=false")
-	}
-
-	// Allow any stray ticker ticks to prove nothing fires after stop.
-	time.Sleep(60 * time.Millisecond)
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(events) < 4 {
-		t.Fatalf("expected >=4 events (initial + >=2 heartbeats + final false), got %v", events)
-	}
-	for i := 0; i < len(events)-1; i++ {
-		if !events[i] {
-			t.Fatalf("unexpected working=false at index %d before end: %v", i, events)
-		}
-	}
-	if events[len(events)-1] {
-		t.Fatalf("expected final event to be working=false, got %v", events)
-	}
+	})
 }
 
 func TestStartGroupTurnWorkingStopCancelsInFlightHeartbeat(t *testing.T) {

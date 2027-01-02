@@ -24,13 +24,13 @@ func (s *Server) SetPluginsManager(pm *plugins.Manager) {
 	}
 	AttachPluginRegistries(pm)
 	s.attachPluginLibrarySyncer()
-	syncHostFeedbackPrompt(pm)
+	s.syncHostFeedbackPrompt(pm)
 	s.syncHostRelayPolicy()
 	pm.OnServiceStatusChange(func() {
 		s.publishPluginsUpdated(pm)
 	})
 	pm.OnReload(func() {
-		syncHostFeedbackPrompt(pm)
+		s.syncHostFeedbackPrompt(pm)
 		s.resetDefaultRelayProbe()
 		s.syncHostRelayPolicy()
 		s.invalidateHarnessesCache()
@@ -167,14 +167,17 @@ func MapBundledLibraryResources(bundled plugins.BundledLibrary) library.PluginBu
 	}
 }
 
-func syncHostFeedbackPrompt(pm *plugins.Manager) {
+func (s *Server) syncHostFeedbackPrompt(pm *plugins.Manager) {
+	if s.engine == nil {
+		return
+	}
 	if pm == nil {
-		engine.SetFeedbackTargetOverride(nil)
+		s.engine.SetFeedbackTargetOverride(nil)
 		return
 	}
 	prov, ok := pm.ActiveFeedbackProvider()
 	if !ok {
-		engine.SetFeedbackTargetOverride(nil)
+		s.engine.SetFeedbackTargetOverride(nil)
 		return
 	}
 	repoURL := strings.TrimSpace(prov.Spec.RepoURL)
@@ -182,7 +185,7 @@ func syncHostFeedbackPrompt(pm *plugins.Manager) {
 	if issuesURL == "" && repoURL != "" {
 		issuesURL = strings.TrimRight(repoURL, "/") + "/issues"
 	}
-	engine.SetFeedbackTargetOverride(&engine.FeedbackTarget{
+	s.engine.SetFeedbackTargetOverride(&engine.FeedbackTarget{
 		Provider:          prov.Spec.Provider,
 		Repo:              prov.Spec.Repo,
 		RepoURL:           repoURL,

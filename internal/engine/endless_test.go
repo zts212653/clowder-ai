@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
@@ -526,68 +527,71 @@ func TestEndlessGoalResumeChanges(t *testing.T) {
 
 func TestPlannedRestartTwiceDuringStagger(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	started := make(chan struct{}, 10)
-	eng, st := setupTestEngine(t, func(ctx context.Context, _ runtime.RunRequest, _ func(runtime.Event)) { <-ctx.Done() })
-	eng.SetBeforeRunHook(func(ctx context.Context, req TurnBindingRequest) (TurnAccountBinding, error) {
-		started <- struct{}{}
-		if req.TopicID == "preparing" {
-			<-ctx.Done()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		started := make(chan struct{}, 10)
+		eng, st := setupTestEngine(t, func(ctx context.Context, _ runtime.RunRequest, _ func(runtime.Event)) { <-ctx.Done() })
+		eng.SetBeforeRunHook(func(ctx context.Context, req TurnBindingRequest) (TurnAccountBinding, error) {
+			started <- struct{}{}
+			if req.TopicID == "preparing" {
+				<-ctx.Done()
+			}
+			return TurnAccountBinding{}, nil
+		})
+		eng.SetPlannedRestartStagger(500 * time.Millisecond)
+		first := PlannedRestartManifest{CreatedAt: time.Now().UTC()}
+		for i := range 10 {
+			id := fmt.Sprintf("restart-%d", i)
+			if i == 0 {
+				id = "preparing"
+			}
+			tp := mustTopic(t, st, store.Topic{ID: id, Title: id})
+			first.Turns = append(first.Turns, PlannedRestartTurn{TopicID: tp.ID, AgentID: "claude"})
 		}
-		return TurnAccountBinding{}, nil
-	})
-	eng.SetPlannedRestartStagger(500 * time.Millisecond)
-	first := PlannedRestartManifest{CreatedAt: time.Now().UTC()}
-	for i := range 10 {
-		id := fmt.Sprintf("restart-%d", i)
-		if i == 0 {
-			id = "preparing"
+		eng.RegisterRestartTurns(first.Turns)
+		snapshot, err := eng.PreparePlannedRestart(ctx, "before dispatch")
+		mustNoErr(t, err)
+		if len(snapshot.Turns) != 10 {
+			t.Fatal("lost pending turns before dispatch")
 		}
-		tp := mustTopic(t, st, store.Topic{ID: id, Title: id})
-		first.Turns = append(first.Turns, PlannedRestartTurn{TopicID: tp.ID, AgentID: "claude"})
-	}
-	eng.RegisterRestartTurns(first.Turns)
-	snapshot, err := eng.PreparePlannedRestart(ctx, "before dispatch")
-	mustNoErr(t, err)
-	if len(snapshot.Turns) != 10 {
-		t.Fatal("lost pending turns before dispatch")
-	}
-	eng.RecoverStartupTopics(ctx, &first)
-	mustNoErr(t, eng.ClearPlannedRestart(ctx))
-	if got := len(eng.ActiveTopicIDs()); got != 10 {
-		t.Fatalf("active=%d", got)
-	}
-	waitSignal(t, started, "first dispatch")
-	time.Sleep(3 * time.Second)
-	second, err := eng.PreparePlannedRestart(ctx, "reopen")
-	mustNoErr(t, err)
-	eng.CancelAllForPlannedRestart("reopen")
-	eng.Wait()
-	if len(second.Turns) != 10 || len(started) >= 9 {
-		t.Fatalf("saved %d turns, %d started", len(second.Turns), 1+len(started))
-	}
-	next := newMockEngine(st, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
-	})
-	cleanupEngine(t, next)
-	next.SetPlannedRestartStagger(0)
-	saved, ok, err := ConsumePlannedRestartManifest(ctx, st)
-	if err != nil || !ok {
-		t.Fatalf("consume: %v %v", ok, err)
-	}
-	next.RecoverStartupTopics(ctx, &saved)
-	next.Wait()
-	for _, turn := range first.Turns {
-		n := 0
-		for _, m := range mustMessages(t, st, turn.TopicID) {
-			if m.SenderType == store.SenderAgent && m.Status == store.StatusComplete {
-				n++
+		eng.RecoverStartupTopics(ctx, &first)
+		mustNoErr(t, eng.ClearPlannedRestart(ctx))
+		if got := len(eng.ActiveTopicIDs()); got != 10 {
+			t.Fatalf("active=%d", got)
+		}
+		waitSignal(t, started, "first dispatch")
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		second, err := eng.PreparePlannedRestart(ctx, "reopen")
+		mustNoErr(t, err)
+		eng.CancelAllForPlannedRestart("reopen")
+		eng.Wait()
+		if len(second.Turns) != 10 || len(started) >= 9 {
+			t.Fatalf("saved %d turns, %d started", len(second.Turns), 1+len(started))
+		}
+		next := newMockEngine(st, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
+		})
+		cleanupEngine(t, next)
+		next.SetPlannedRestartStagger(0)
+		saved, ok, err := ConsumePlannedRestartManifest(ctx, st)
+		if err != nil || !ok {
+			t.Fatalf("consume: %v %v", ok, err)
+		}
+		next.RecoverStartupTopics(ctx, &saved)
+		next.Wait()
+		for _, turn := range first.Turns {
+			n := 0
+			for _, m := range mustMessages(t, st, turn.TopicID) {
+				if m.SenderType == store.SenderAgent && m.Status == store.StatusComplete {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Fatalf("%s completed %d times", turn.TopicID, n)
 			}
 		}
-		if n != 1 {
-			t.Fatalf("%s completed %d times", turn.TopicID, n)
-		}
-	}
+	})
 }
 
 func TestRestartLateInterruptedTrigger(t *testing.T) {

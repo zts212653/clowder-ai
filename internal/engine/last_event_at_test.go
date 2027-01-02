@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
@@ -125,53 +126,55 @@ func TestToolProgressOnlyAdvancesLastEventAtOnRealUpdate(t *testing.T) {
 	})
 
 	t.Run("empty replace after real output keeps preview and timestamp", func(t *testing.T) {
-		h := newLastEventHarness(t)
-		h.tr.handleToolProgress(h.st, runtime.Event{
-			Kind:              runtime.EventToolProgress,
-			ToolUseID:         "t1",
-			ToolName:          "bash",
-			ToolOutput:        "real output",
-			ToolOutputReplace: true,
-		})
-		afterReal := h.slot.lastEventAt
-		if afterReal.IsZero() {
-			t.Fatal("real tool_progress did not set lastEventAt")
-		}
-		if got := toolPreview(h, "t1"); got != "real output" {
-			t.Fatalf("real tool_progress preview = %q, want %q", got, "real output")
-		}
-		waitLastEventSSE(t, h.events, "tool_progress")
+		synctest.Test(t, func(t *testing.T) {
+			h := newLastEventHarness(t)
+			h.tr.handleToolProgress(h.st, runtime.Event{
+				Kind:              runtime.EventToolProgress,
+				ToolUseID:         "t1",
+				ToolName:          "bash",
+				ToolOutput:        "real output",
+				ToolOutputReplace: true,
+			})
+			afterReal := h.slot.lastEventAt
+			if afterReal.IsZero() {
+				t.Fatal("real tool_progress did not set lastEventAt")
+			}
+			if got := toolPreview(h, "t1"); got != "real output" {
+				t.Fatalf("real tool_progress preview = %q, want %q", got, "real output")
+			}
+			waitLastEventSSE(t, h.events, "tool_progress")
 
-		time.Sleep(20 * time.Millisecond)
-		h.tr.handleToolProgress(h.st, runtime.Event{
-			Kind:              runtime.EventToolProgress,
-			ToolUseID:         "t1",
-			ToolName:          "bash",
-			ToolOutput:        "",
-			ToolOutputReplace: true,
-		})
-		if !h.slot.lastEventAt.Equal(afterReal) {
-			t.Fatalf("empty replace advanced lastEventAt: got=%v want=%v", h.slot.lastEventAt, afterReal)
-		}
-		if got := toolPreview(h, "t1"); got != "real output" {
-			t.Fatalf("empty replace wiped preview: got=%q want=%q", got, "real output")
-		}
-		waitLastEventSSE(t, h.events, "agent_status")
+			time.Sleep(20 * time.Millisecond)
+			h.tr.handleToolProgress(h.st, runtime.Event{
+				Kind:              runtime.EventToolProgress,
+				ToolUseID:         "t1",
+				ToolName:          "bash",
+				ToolOutput:        "",
+				ToolOutputReplace: true,
+			})
+			if !h.slot.lastEventAt.Equal(afterReal) {
+				t.Fatalf("empty replace advanced lastEventAt: got=%v want=%v", h.slot.lastEventAt, afterReal)
+			}
+			if got := toolPreview(h, "t1"); got != "real output" {
+				t.Fatalf("empty replace wiped preview: got=%q want=%q", got, "real output")
+			}
+			waitLastEventSSE(t, h.events, "agent_status")
 
-		time.Sleep(20 * time.Millisecond)
-		h.tr.handleToolProgress(h.st, runtime.Event{
-			Kind:              runtime.EventToolProgress,
-			ToolUseID:         "t1",
-			ToolName:          "bash",
-			ToolOutput:        "real output",
-			ToolOutputReplace: true,
+			time.Sleep(20 * time.Millisecond)
+			h.tr.handleToolProgress(h.st, runtime.Event{
+				Kind:              runtime.EventToolProgress,
+				ToolUseID:         "t1",
+				ToolName:          "bash",
+				ToolOutput:        "real output",
+				ToolOutputReplace: true,
+			})
+			if !h.slot.lastEventAt.Equal(afterReal) {
+				t.Fatalf("repeated unchanged output advanced lastEventAt: got=%v want=%v", h.slot.lastEventAt, afterReal)
+			}
+			if got := toolPreview(h, "t1"); got != "real output" {
+				t.Fatalf("repeated unchanged output changed preview: got=%q want=%q", got, "real output")
+			}
 		})
-		if !h.slot.lastEventAt.Equal(afterReal) {
-			t.Fatalf("repeated unchanged output advanced lastEventAt: got=%v want=%v", h.slot.lastEventAt, afterReal)
-		}
-		if got := toolPreview(h, "t1"); got != "real output" {
-			t.Fatalf("repeated unchanged output changed preview: got=%q want=%q", got, "real output")
-		}
 	})
 }
 
@@ -187,34 +190,36 @@ func toolPreview(h *lastEventHarness, toolID string) string {
 
 func TestUsageOnlyAdvancesLastEventAtWhenTokenCountsAdvance(t *testing.T) {
 	t.Parallel()
-	h := newLastEventHarness(t)
-	h.tr.handleUsageEvent(h.st, runtime.Event{
-		Kind:         runtime.EventUsage,
-		InputTokens:  10,
-		OutputTokens: 5,
-	})
-	first := h.slot.lastEventAt
-	if first.IsZero() {
-		t.Fatal("initial usage did not set lastEventAt")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newLastEventHarness(t)
+		h.tr.handleUsageEvent(h.st, runtime.Event{
+			Kind:         runtime.EventUsage,
+			InputTokens:  10,
+			OutputTokens: 5,
+		})
+		first := h.slot.lastEventAt
+		if first.IsZero() {
+			t.Fatal("initial usage did not set lastEventAt")
+		}
 
-	time.Sleep(20 * time.Millisecond)
-	h.tr.handleUsageEvent(h.st, runtime.Event{
-		Kind:         runtime.EventUsage,
-		InputTokens:  10,
-		OutputTokens: 5,
-	})
-	if !h.slot.lastEventAt.Equal(first) {
-		t.Fatalf("non-advancing usage refreshed lastEventAt: got=%v want=%v", h.slot.lastEventAt, first)
-	}
+		time.Sleep(20 * time.Millisecond)
+		h.tr.handleUsageEvent(h.st, runtime.Event{
+			Kind:         runtime.EventUsage,
+			InputTokens:  10,
+			OutputTokens: 5,
+		})
+		if !h.slot.lastEventAt.Equal(first) {
+			t.Fatalf("non-advancing usage refreshed lastEventAt: got=%v want=%v", h.slot.lastEventAt, first)
+		}
 
-	time.Sleep(20 * time.Millisecond)
-	h.tr.handleUsageEvent(h.st, runtime.Event{
-		Kind:         runtime.EventUsage,
-		InputTokens:  10,
-		OutputTokens: 6,
+		time.Sleep(20 * time.Millisecond)
+		h.tr.handleUsageEvent(h.st, runtime.Event{
+			Kind:         runtime.EventUsage,
+			InputTokens:  10,
+			OutputTokens: 6,
+		})
+		if !h.slot.lastEventAt.After(first) {
+			t.Fatalf("advancing usage did not refresh lastEventAt: got=%v first=%v", h.slot.lastEventAt, first)
+		}
 	})
-	if !h.slot.lastEventAt.After(first) {
-		t.Fatalf("advancing usage did not refresh lastEventAt: got=%v first=%v", h.slot.lastEventAt, first)
-	}
 }

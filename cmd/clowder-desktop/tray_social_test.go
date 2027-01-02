@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -113,173 +114,160 @@ func TestRenderTrayAvatarAndDotBadgePNG(t *testing.T) {
 
 func TestWailsBadgeControllerSocialFlashAndThemePersistence(t *testing.T) {
 	t.Parallel()
-	avatar := makeTestAvatarPNG(t, color.NRGBA{40, 160, 120, 255})
-	avatarB64 := base64.StdEncoding.EncodeToString(avatar)
+	synctest.Test(t, func(t *testing.T) {
+		avatar := makeTestAvatarPNG(t, color.NRGBA{40, 160, 120, 255})
+		avatarB64 := base64.StdEncoding.EncodeToString(avatar)
 
-	plat := &fakePlatformDockBadge{}
-	tray := &fakeTrayBadgeTarget{}
-	pop := &fakeTrayPopover{}
+		plat := &fakePlatformDockBadge{}
+		tray := &fakeTrayBadgeTarget{}
+		pop := &fakeTrayPopover{}
 
-	var iconMu sync.Mutex
-	var appliedIcons [][]byte
-	var privacyEvents []bool
+		var iconMu sync.Mutex
+		var appliedIcons [][]byte
+		var privacyEvents []bool
 
-	ctrl := &wailsBadgeController{
-		goos:           "darwin",
-		tray:           tray,
-		platform:       plat,
-		popover:        pop,
-		flashStepDelay: 12 * time.Millisecond,
-		applyIconFn: func(b []byte) {
-			iconMu.Lock()
-			appliedIcons = append(appliedIcons, append([]byte(nil), b...))
-			iconMu.Unlock()
-		},
-		onPrivacyChange: func(hide bool) {
-			iconMu.Lock()
-			privacyEvents = append(privacyEvents, hide)
-			iconMu.Unlock()
-		},
-	}
-	defer ctrl.Close()
+		ctrl := &wailsBadgeController{
+			goos:           "darwin",
+			tray:           tray,
+			platform:       plat,
+			popover:        pop,
+			flashStepDelay: 12 * time.Millisecond,
+			applyIconFn: func(b []byte) {
+				iconMu.Lock()
+				appliedIcons = append(appliedIcons, append([]byte(nil), b...))
+				iconMu.Unlock()
+			},
+			onPrivacyChange: func(hide bool) {
+				iconMu.Lock()
+				privacyEvents = append(privacyEvents, hide)
+				iconMu.Unlock()
+			},
+		}
+		defer ctrl.Close()
 
-	req := badgeUpdateRequest{
-		Count: 0,
-		Social: &traySocialAlertPayload{
-			Mode:        traySocialModeAvatar,
-			HidePreview: false,
-			Dark:        false,
-			TotalUnread: 2,
-			FlashKey:    "1:t-friend:2",
-			Items: []traySocialAlertItem{{
-				TopicID: "t-friend",
-				Name:    "小满",
-				Preview: "明天一起去拍日出吗？",
-				Time:    "10:24",
-				Unread:  2,
-				Kind:    "friend",
-				IconPNG: avatarB64,
-			}},
-		},
-	}
-	if err := ctrl.Update(req); err != nil {
-		t.Fatalf("Update(social): %v", err)
-	}
+		req := badgeUpdateRequest{
+			Count: 0,
+			Social: &traySocialAlertPayload{
+				Mode:        traySocialModeAvatar,
+				HidePreview: false,
+				Dark:        false,
+				TotalUnread: 2,
+				FlashKey:    "1:t-friend:2",
+				Items: []traySocialAlertItem{{
+					TopicID: "t-friend",
+					Name:    "小满",
+					Preview: "明天一起去拍日出吗？",
+					Time:    "10:24",
+					Unread:  2,
+					Kind:    "friend",
+					IconPNG: avatarB64,
+				}},
+			},
+		}
+		if err := ctrl.Update(req); err != nil {
+			t.Fatalf("Update(social): %v", err)
+		}
 
-	// Continuous flash must keep alternating beyond 2 cycles until cleared or muted.
-	deadline := time.Now().Add(800 * time.Millisecond)
-	for time.Now().Before(deadline) {
+		// Continuous flash must keep alternating beyond 2 cycles until cleared or muted.
+		for range 8 {
+			time.Sleep(ctrl.flashStepDelay)
+			synctest.Wait()
+		}
+
 		iconMu.Lock()
-		n := len(appliedIcons)
+		gotIcons := append([][]byte(nil), appliedIcons...)
 		iconMu.Unlock()
-		if n >= 7 {
-			break
+		if len(gotIcons) < 7 {
+			t.Fatalf("expected continuous flash >= 7 frames, got %d", len(gotIcons))
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	iconMu.Lock()
-	gotIcons := append([][]byte(nil), appliedIcons...)
-	iconMu.Unlock()
-	if len(gotIcons) < 7 {
-		t.Fatalf("expected continuous flash >= 7 frames, got %d", len(gotIcons))
-	}
-	blankIcon := blankTrayIconPNG()
-	if len(blankIcon) == 0 {
-		t.Fatal("expected non-empty transparent blank tray icon PNG")
-	}
-	if !bytes.Equal(gotIcons[1], blankIcon) || !bytes.Equal(gotIcons[3], blankIcon) || !bytes.Equal(gotIcons[5], blankIcon) {
-		t.Fatal("expected odd avatar flash frames to alternate with transparent blank icon")
-	}
-	if !bytes.Equal(gotIcons[0], gotIcons[2]) || !bytes.Equal(gotIcons[0], gotIcons[6]) || bytes.Equal(gotIcons[0], trayIcon) {
-		t.Fatal("expected even flash frames to show avatar badge icon")
-	}
-
-	// Menu bar numeric label stays empty because workCount=0.
-	if len(tray.labels) == 0 || tray.labels[len(tray.labels)-1] != "" {
-		t.Fatalf("expected empty menu bar numeric label for friend-only unread, got %v", tray.labels)
-	}
-
-	// Muting (empty FlashKey with unread items) stops flashing and settles on steady avatar badge.
-	mutedReq := req
-	mutedSocial := *req.Social
-	mutedSocial.FlashKey = ""
-	mutedReq.Social = &mutedSocial
-	if err := ctrl.Update(mutedReq); err != nil {
-		t.Fatalf("Update(muted): %v", err)
-	}
-	// Wait for any in-flight tray flush started by the flash loop to finish applying the steady icon.
-	waitDeadline := time.Now().Add(200 * time.Millisecond)
-	for time.Now().Before(waitDeadline) {
-		ctrl.mu.Lock()
-		flushing := ctrl.trayFlushing
-		ctrl.mu.Unlock()
-		if !flushing {
-			break
+		blankIcon := blankTrayIconPNG()
+		if len(blankIcon) == 0 {
+			t.Fatal("expected non-empty transparent blank tray icon PNG")
 		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	iconMu.Lock()
-	afterMuteCount := len(appliedIcons)
-	afterMuteIcon := appliedIcons[len(appliedIcons)-1]
-	iconMu.Unlock()
-	if bytes.Equal(afterMuteIcon, trayIcon) {
-		t.Fatal("muted unread must keep steady avatar badge icon")
-	}
-	time.Sleep(45 * time.Millisecond)
-	iconMu.Lock()
-	if len(appliedIcons) != afterMuteCount {
+		if !bytes.Equal(gotIcons[1], blankIcon) || !bytes.Equal(gotIcons[3], blankIcon) || !bytes.Equal(gotIcons[5], blankIcon) {
+			t.Fatal("expected odd avatar flash frames to alternate with transparent blank icon")
+		}
+		if !bytes.Equal(gotIcons[0], gotIcons[2]) || !bytes.Equal(gotIcons[0], gotIcons[6]) || bytes.Equal(gotIcons[0], trayIcon) {
+			t.Fatal("expected even flash frames to show avatar badge icon")
+		}
+
+		// Menu bar numeric label stays empty because workCount=0.
+		if len(tray.labels) == 0 || tray.labels[len(tray.labels)-1] != "" {
+			t.Fatalf("expected empty menu bar numeric label for friend-only unread, got %v", tray.labels)
+		}
+
+		// Muting (empty FlashKey with unread items) stops flashing and settles on steady avatar badge.
+		mutedReq := req
+		mutedSocial := *req.Social
+		mutedSocial.FlashKey = ""
+		mutedReq.Social = &mutedSocial
+		if err := ctrl.Update(mutedReq); err != nil {
+			t.Fatalf("Update(muted): %v", err)
+		}
+		synctest.Wait()
+		iconMu.Lock()
+		afterMuteCount := len(appliedIcons)
+		afterMuteIcon := appliedIcons[len(appliedIcons)-1]
 		iconMu.Unlock()
-		t.Fatalf("expected flashing to stop after mute, icon count grew %d -> %d", afterMuteCount, len(appliedIcons))
-	}
-	iconMu.Unlock()
+		if bytes.Equal(afterMuteIcon, trayIcon) {
+			t.Fatal("muted unread must keep steady avatar badge icon")
+		}
+		time.Sleep(4 * ctrl.flashStepDelay)
+		synctest.Wait()
+		iconMu.Lock()
+		if len(appliedIcons) != afterMuteCount {
+			iconMu.Unlock()
+			t.Fatalf("expected flashing to stop after mute, icon count grew %d -> %d", afterMuteCount, len(appliedIcons))
+		}
+		iconMu.Unlock()
 
-	// Theme switch while social unread is active must NOT revert to plain trayIconDark.
-	ctrl.SetDarkMode(true)
-	iconMu.Lock()
-	afterTheme := appliedIcons[len(appliedIcons)-1]
-	iconMu.Unlock()
-	if bytes.Equal(afterTheme, trayIconDark) {
-		t.Fatal("theme switch reverted active friend avatar badge to plain trayIconDark")
-	}
+		// Theme switch while social unread is active must NOT revert to plain trayIconDark.
+		ctrl.SetDarkMode(true)
+		iconMu.Lock()
+		afterTheme := appliedIcons[len(appliedIcons)-1]
+		iconMu.Unlock()
+		if bytes.Equal(afterTheme, trayIconDark) {
+			t.Fatal("theme switch reverted active friend avatar badge to plain trayIconDark")
+		}
 
-	// Privacy toggle updates popover and notifies frontend callback.
-	ctrl.TogglePrivacy()
-	pop.mu.Lock()
-	lastPop := pop.states[len(pop.states)-1]
-	pop.mu.Unlock()
-	if !lastPop.HidePreview || !lastPop.Dark {
-		t.Fatalf("unexpected popover state after toggle/theme: %+v", lastPop)
-	}
-	iconMu.Lock()
-	gotPriv := append([]bool(nil), privacyEvents...)
-	iconMu.Unlock()
-	if len(gotPriv) != 1 || !gotPriv[0] {
-		t.Fatalf("expected privacy callback [true], got %v", gotPriv)
-	}
+		// Privacy toggle updates popover and notifies frontend callback.
+		ctrl.TogglePrivacy()
+		pop.mu.Lock()
+		lastPop := pop.states[len(pop.states)-1]
+		pop.mu.Unlock()
+		if !lastPop.HidePreview || !lastPop.Dark {
+			t.Fatalf("unexpected popover state after toggle/theme: %+v", lastPop)
+		}
+		iconMu.Lock()
+		gotPriv := append([]bool(nil), privacyEvents...)
+		iconMu.Unlock()
+		if len(gotPriv) != 1 || !gotPriv[0] {
+			t.Fatalf("expected privacy callback [true], got %v", gotPriv)
+		}
 
-	// Clearing all social unread restores base dark tray icon and hides popover.
-	if err := ctrl.Update(badgeUpdateRequest{
-		Count: 0,
-		Social: &traySocialAlertPayload{
-			Mode: traySocialModeAvatar,
-			Dark: true,
-		},
-	}); err != nil {
-		t.Fatalf("Update(clear): %v", err)
-	}
-	iconMu.Lock()
-	restored := appliedIcons[len(appliedIcons)-1]
-	iconMu.Unlock()
-	if !bytes.Equal(restored, trayIconDark) {
-		t.Fatal("expected clearing social unread to restore trayIconDark")
-	}
-	pop.mu.Lock()
-	hides := pop.hides
-	pop.mu.Unlock()
-	if hides == 0 {
-		t.Fatal("expected clearing social unread to hide popover")
-	}
+		// Clearing all social unread restores base dark tray icon and hides popover.
+		if err := ctrl.Update(badgeUpdateRequest{
+			Count: 0,
+			Social: &traySocialAlertPayload{
+				Mode: traySocialModeAvatar,
+				Dark: true,
+			},
+		}); err != nil {
+			t.Fatalf("Update(clear): %v", err)
+		}
+		iconMu.Lock()
+		restored := appliedIcons[len(appliedIcons)-1]
+		iconMu.Unlock()
+		if !bytes.Equal(restored, trayIconDark) {
+			t.Fatal("expected clearing social unread to restore trayIconDark")
+		}
+		pop.mu.Lock()
+		hides := pop.hides
+		pop.mu.Unlock()
+		if hides == 0 {
+			t.Fatal("expected clearing social unread to hide popover")
+		}
+	})
 }
 
 func TestWailsBadgeControllerWindowsTooltipSuppression(t *testing.T) {

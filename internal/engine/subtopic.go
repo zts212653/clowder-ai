@@ -29,6 +29,7 @@ type TopicLineageContext struct {
 	SourceMessage    string
 	Relations        []store.TopicRelation
 	IsRSIChild       bool
+	FeedbackTarget   *FeedbackTarget
 }
 
 // SpawnSubtopicRequest describes creating a child topic from an existing source topic,

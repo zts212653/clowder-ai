@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
@@ -63,20 +64,22 @@ func TestRSIV4SubtopicYield(t *testing.T) {
 }
 func TestRSIV4SingleLeadCancelStopsRevival(t *testing.T) {
 	t.Parallel()
-	eng, st, calls := newRSIPlainEngine(t)
-	// Use a wider timer window so heavy -race load cannot fire round 2 before Cancel runs.
-	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 250*time.Millisecond, 250*time.Millisecond, 0)
-	tp := mustTopic(t, st, store.Topic{Title: "单停统筹", LeadAgentID: "claude", EndlessMode: true})
-	mustPost(t, eng, tp.ID, "开始")
-	waitUntil(t, 15*time.Second, func() bool {
-		cur, err := st.GetTopic(context.Background(), tp.ID)
-		return err == nil && cur.EndlessRounds >= 2 && len(eng.ActiveAgents(tp.ID)) == 0
-	}, "timer scheduled")
-	eng.Cancel(tp.ID, "claude")
-	time.Sleep(320 * time.Millisecond)
-	if cur := mustGetTopic(t, st, tp.ID); calls.Load() != 1 || cur.EndlessMode || cur.Status == store.TopicWorking {
-		t.Fatalf("single lead cancel revived: calls=%d %+v", calls.Load(), cur)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		eng, st, calls := newRSIPlainEngine(t)
+		eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 250*time.Millisecond, 250*time.Millisecond, 0)
+		tp := mustTopic(t, st, store.Topic{Title: "单停统筹", LeadAgentID: "claude", EndlessMode: true})
+		mustPost(t, eng, tp.ID, "开始")
+		synctest.Wait()
+		if cur := mustGetTopic(t, st, tp.ID); cur.EndlessRounds < 2 || len(eng.ActiveAgents(tp.ID)) != 0 {
+			t.Fatalf("expected round 2 timer scheduled, got rounds=%d active=%v", cur.EndlessRounds, eng.ActiveAgents(tp.ID))
+		}
+		eng.Cancel(tp.ID, "claude")
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if cur := mustGetTopic(t, st, tp.ID); calls.Load() != 1 || cur.EndlessMode || cur.Status == store.TopicWorking {
+			t.Fatalf("single lead cancel revived: calls=%d %+v", calls.Load(), cur)
+		}
+	})
 }
 func TestRSIV4ApprovalGateAllowsSilentOnly(t *testing.T) {
 	t.Parallel()

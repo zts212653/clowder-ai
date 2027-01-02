@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -280,14 +279,6 @@ func TestDaemonStartStatusRestartStopEndToEnd(t *testing.T) {
 		return cmd.CombinedOutput()
 	}
 
-	// Pick an unused loopback port.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-
 	dbPath := filepath.Join(tmp, "data", "clowder.db")
 
 	// 1. version
@@ -296,8 +287,8 @@ func TestDaemonStartStatusRestartStopEndToEnd(t *testing.T) {
 		t.Fatalf("version failed: err=%v out=%s", err, string(verOut))
 	}
 
-	// 2. start
-	startOut, err := runCLI("start", "--addr", addr, "--data", dbPath)
+	// 2. start (bind ephemeral port atomically to avoid TOCTOU races with parallel tests)
+	startOut, err := runCLI("start", "--addr", "127.0.0.1:0", "--data", dbPath)
 	if err != nil {
 		t.Fatalf("start failed: err=%v out=%s", err, string(startOut))
 	}
@@ -333,8 +324,8 @@ func TestDaemonStartStatusRestartStopEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readServerState after restart: %v", err)
 	}
-	if stAfter.PID == stBefore.PID || stAfter.Addr != addr {
-		t.Fatalf("expected new PID on same addr %s, before=%+v after=%+v", addr, stBefore, stAfter)
+	if stBefore.Addr == "" || stAfter.PID == stBefore.PID || stAfter.Addr != stBefore.Addr {
+		t.Fatalf("expected new PID on same addr %s, before=%+v after=%+v", stBefore.Addr, stBefore, stAfter)
 	}
 
 	// 6. stop cleanly terminates daemon

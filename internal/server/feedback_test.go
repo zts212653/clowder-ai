@@ -634,8 +634,6 @@ func runFeedbackHookHelper() int {
 }
 
 func TestFeedbackHostPluginOverridesStatusSubmitAndPrompt(t *testing.T) {
-	t.Cleanup(func() { engine.SetFeedbackTargetOverride(nil) })
-
 	srv, dir := newFeedbackTestServer(t)
 	var hookCmd []string
 	extra := map[string]string{}
@@ -689,7 +687,7 @@ esac
 		t.Fatalf("expected 1 persisted GitForge feedback record, got code=%d records=%v", code, statusAfter["records"])
 	}
 
-	prompt := engine.BuildSystemPromptWithLineageAndLocale(store.Agent{ID: "a", Name: "斑斑", DisplayName: "斑斑"}, store.Topic{ID: "t"}, nil, true, engine.TopicLineageContext{}, i18n.LocaleZhCN)
+	prompt := engine.BuildSystemPromptWithLineageAndLocale(store.Agent{ID: "a", Name: "斑斑", DisplayName: "斑斑"}, store.Topic{ID: "t"}, nil, true, engine.TopicLineageContext{FeedbackTarget: srv.engine.FeedbackTargetOverride()}, i18n.LocaleZhCN)
 	if !strings.Contains(prompt, "GitForge") || !strings.Contains(prompt, "feedback.draft") || strings.Contains(prompt, "forge-cli issue create") {
 		t.Fatalf("expected system prompt to use plugin feedback target via feedback.draft without direct CLI bypass:\n%s", prompt)
 	}
@@ -700,7 +698,6 @@ func TestFeedbackHostPluginBrowserAuthFlow(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Fatalf("node is required for plugin hook test: %v", err)
 	}
-	t.Cleanup(func() { engine.SetFeedbackTargetOverride(nil) })
 
 	srv, dir := newFeedbackTestServer(t)
 	hookScript := `
@@ -920,7 +917,6 @@ func TestFeedbackRecordsSyncPluginHook(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Fatalf("node is required for plugin hook test: %v", err)
 	}
-	t.Cleanup(func() { engine.SetFeedbackTargetOverride(nil) })
 
 	srv, dir := newFeedbackTestServer(t)
 	hookScript := `

@@ -23,6 +23,7 @@ type promptHooks struct {
 	friendDirectPrompt   func(topicID string, loc i18n.Locale) string
 	friendShareNote      func(deviceID string) string
 	friendMuted          func(deviceID string) bool
+	feedbackTarget       *FeedbackTarget
 }
 
 // turnHooks groups optional runtime, account-binding, and turn-lifecycle observers
@@ -366,6 +367,37 @@ func (e *Engine) SetTurnRecorder(fn func(TurnRecord)) {
 	e.hooks.mu.Lock()
 	e.hooks.turns.turnRecorder = fn
 	e.hooks.mu.Unlock()
+}
+
+// SetFeedbackTargetOverride installs or clears (when nil) the active host-plugin feedback target
+// for this Engine instance's L0 system prompts.
+func (e *Engine) SetFeedbackTargetOverride(target *FeedbackTarget) {
+	if e == nil {
+		return
+	}
+	var cp *FeedbackTarget
+	if target != nil && (strings.TrimSpace(target.RepoURL) != "" || strings.TrimSpace(target.IssuesURL) != "") {
+		v := *target
+		cp = &v
+	}
+	e.hooks.mu.Lock()
+	e.hooks.prompts.feedbackTarget = cp
+	e.hooks.mu.Unlock()
+}
+
+// FeedbackTargetOverride returns a copy of this Engine's active host-plugin feedback target, if any.
+func (e *Engine) FeedbackTargetOverride() *FeedbackTarget {
+	if e == nil {
+		return nil
+	}
+	e.hooks.mu.RLock()
+	ft := e.hooks.prompts.feedbackTarget
+	e.hooks.mu.RUnlock()
+	if ft == nil {
+		return nil
+	}
+	cp := *ft
+	return &cp
 }
 
 func (e *Engine) snapshotPromptHooks() promptHooks {

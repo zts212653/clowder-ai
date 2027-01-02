@@ -251,11 +251,11 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// serial: temporarily replaces the process-wide application log sink.
 func TestExtractBatchLogsFailureWithoutUserText(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var logBuf lockedBuffer
-	restore := applog.SetOutputForTest(&logBuf)
+	restore := applog.AddOutputTapForTest(func(line string) { _, _ = logBuf.Write([]byte(line + "\n")) })
 	defer restore()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -375,11 +375,11 @@ func TestAutoDreamPersistsScheduleAcrossRestarts(t *testing.T) {
 	})
 }
 
-// serial: temporarily replaces the process-wide application log sink.
 func TestAutoDreamLogsFailureAndRetriesAfterBackoff(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var logBuf lockedBuffer
-	restore := applog.SetOutputForTest(&logBuf)
+	restore := applog.AddOutputTapForTest(func(line string) { _, _ = logBuf.Write([]byte(line + "\n")) })
 	defer restore()
 
 	synctest.Test(t, func(t *testing.T) {

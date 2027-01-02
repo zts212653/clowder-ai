@@ -4,7 +4,6 @@ import (
 	"fmt"
 	goruntime "runtime"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
@@ -27,34 +26,6 @@ type FeedbackTarget struct {
 	RepoURL           string
 	IssuesURL         string
 	PromptCommandHint string
-}
-
-var (
-	feedbackTargetMu       sync.RWMutex
-	feedbackTargetOverride *FeedbackTarget
-)
-
-// SetFeedbackTargetOverride installs or clears (when nil) the active host-plugin feedback target
-// referenced by BuildSystemPromptWithLineageAndLocale.
-func SetFeedbackTargetOverride(target *FeedbackTarget) {
-	feedbackTargetMu.Lock()
-	if target == nil || (strings.TrimSpace(target.RepoURL) == "" && strings.TrimSpace(target.IssuesURL) == "") {
-		feedbackTargetOverride = nil
-	} else {
-		cp := *target
-		feedbackTargetOverride = &cp
-	}
-	feedbackTargetMu.Unlock()
-}
-
-func activeFeedbackTarget() *FeedbackTarget {
-	feedbackTargetMu.RLock()
-	defer feedbackTargetMu.RUnlock()
-	if feedbackTargetOverride == nil {
-		return nil
-	}
-	cp := *feedbackTargetOverride
-	return &cp
 }
 
 // BuildSystemPromptWithLineageAndLocale renders the static L0 system prompt in the requested locale.
@@ -134,7 +105,7 @@ func buildSystemPromptForOSLocale(self store.Agent, topic store.Topic, allAgents
 		b.Grow(2048)
 	}
 
-	writeSystemIdentity(&b, self, topic, cliEnabled, goos, sv, c)
+	writeSystemIdentity(&b, self, topic, cliEnabled, goos, sv, c, lineage.FeedbackTarget)
 	writeSystemProjectsAndLineage(&b, topic, lineage, cliEnabled, sv, c)
 	writeSystemLeadSection(&b, self, topic, leadAgent, len(teammates) > 0, sv, c)
 	writeSystemProtocolAndTools(&b, topic, len(teammates) > 0, cliEnabled, sv, c)
@@ -143,7 +114,7 @@ func buildSystemPromptForOSLocale(self store.Agent, topic store.Topic, allAgents
 	return strings.TrimSpace(b.String())
 }
 
-func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic, cliEnabled bool, goos string, sv systemPromptShellVars, c *systemPromptCopy) {
+func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic, cliEnabled bool, goos string, sv systemPromptShellVars, c *systemPromptCopy, feedbackTarget *FeedbackTarget) {
 	b.WriteString(c.identityHeading)
 	b.WriteString(c.hostLine)
 	if strings.TrimSpace(self.ID) != "" {
@@ -175,7 +146,7 @@ func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic
 		b.WriteString(c.cliLibTools)
 		b.WriteString(c.cliProductGuide)
 	}
-	writeFeedbackPromptLine(b, c, cliEnabled)
+	writeFeedbackPromptLine(b, c, cliEnabled, feedbackTarget)
 	if c.languageLine != "" {
 		b.WriteString(c.languageLine)
 	}
@@ -213,9 +184,8 @@ func formatAgentProfileSections(profile store.AgentProfile, c *systemPromptCopy)
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func writeFeedbackPromptLine(b *strings.Builder, c *systemPromptCopy, cliEnabled bool) {
-	ov := activeFeedbackTarget()
-	if ov == nil {
+func writeFeedbackPromptLine(b *strings.Builder, c *systemPromptCopy, cliEnabled bool, ov *FeedbackTarget) {
+	if ov == nil || (strings.TrimSpace(ov.RepoURL) == "" && strings.TrimSpace(ov.IssuesURL) == "") {
 		if cliEnabled {
 			fmt.Fprintf(b, c.officialRepoFmt, DefaultOfficialRepo, DefaultOfficialRepo)
 		} else {

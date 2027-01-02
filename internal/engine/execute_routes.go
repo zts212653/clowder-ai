@@ -35,6 +35,7 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 		fallbackInstr = ph.fallbackInstructions(agent.Adapter)
 	}
 	lineage = e.buildTopicLineage(ctx, tp)
+	lineage.FeedbackTarget = ph.feedbackTarget
 	sysPrompt = BuildSystemPromptWithLineageAndLocale(agent, tp, allAgents, apiURL != "", lineage, turnLocale)
 	// Dedicated friend and cat-group topics receive external peer input and must never receive the owner's living memories.
 	if ph.companionPrompt != nil && !isExternalPeer {

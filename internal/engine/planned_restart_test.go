@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
@@ -676,102 +677,106 @@ func TestPlannedRestartParallel(t *testing.T) {
 
 func TestPlannedRestartTTLExpiryResetsActiveAndCancelReason(t *testing.T) {
 	t.Parallel()
-	turnStarted := make(chan struct{})
-	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-ttl"})
-		close(turnStarted)
-		<-ctx.Done()
+	synctest.Test(t, func(t *testing.T) {
+		turnStarted := make(chan struct{})
+		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-ttl"})
+			close(turnStarted)
+			<-ctx.Done()
+		})
+
+		ctx := context.Background()
+		tp := mustTopicTitle(t, st, "计划重启超时复位")
+
+		if _, err := eng.PreparePlannedRestart(ctx, "active window"); err != nil {
+			t.Fatalf("PreparePlannedRestart: %v", err)
+		}
+		if !eng.isShuttingDownOrPlannedRestart() {
+			t.Fatal("expected planned restart flag active within TTL window")
+		}
+		if raw, err := st.GetSetting(ctx, PlannedRestartSettingKey); err != nil || raw == "" {
+			t.Fatalf("expected persisted manifest within TTL window, got raw=%q err=%v", raw, err)
+		}
+
+		eng.SetPlannedRestartTTL(30 * time.Millisecond)
+		if _, err := eng.PreparePlannedRestart(ctx, "abandoned restart"); err != nil {
+			t.Fatalf("PreparePlannedRestart short TTL: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+
+		if eng.isShuttingDownOrPlannedRestart() {
+			t.Fatal("expected planned restart flag auto-cleared after TTL expiry")
+		}
+		if raw, err := st.GetSetting(ctx, PlannedRestartSettingKey); err != nil || raw != "" {
+			t.Fatalf("expected expired manifest removed after TTL expiry, got raw=%q err=%v", raw, err)
+		}
+
+		mustPost(t, eng, tp.ID, "@claude 开始任务")
+		waitSignal(t, turnStarted, "timed out waiting for turn start")
+		eng.CancelAll()
+		eng.Wait()
+
+		agentMsg := persistedAgentMessage(t, st, tp.ID)
+		if strings.Contains(agentMsg.ErrorText, "服务即将退出") || strings.Contains(agentMsg.ErrorText, "Service stopping") {
+			t.Fatalf("unexpected planned-restart cancel reason after TTL expiry: %q", agentMsg.ErrorText)
+		}
 	})
-
-	ctx := context.Background()
-	tp := mustTopicTitle(t, st, "计划重启超时复位")
-
-	if _, err := eng.PreparePlannedRestart(ctx, "active window"); err != nil {
-		t.Fatalf("PreparePlannedRestart: %v", err)
-	}
-	if !eng.isShuttingDownOrPlannedRestart() {
-		t.Fatal("expected planned restart flag active within TTL window")
-	}
-	if raw, err := st.GetSetting(ctx, PlannedRestartSettingKey); err != nil || raw == "" {
-		t.Fatalf("expected persisted manifest within TTL window, got raw=%q err=%v", raw, err)
-	}
-
-	eng.SetPlannedRestartTTL(30 * time.Millisecond)
-	if _, err := eng.PreparePlannedRestart(ctx, "abandoned restart"); err != nil {
-		t.Fatalf("PreparePlannedRestart short TTL: %v", err)
-	}
-	time.Sleep(50 * time.Millisecond)
-
-	if eng.isShuttingDownOrPlannedRestart() {
-		t.Fatal("expected planned restart flag auto-cleared after TTL expiry")
-	}
-	if raw, err := st.GetSetting(ctx, PlannedRestartSettingKey); err != nil || raw != "" {
-		t.Fatalf("expected expired manifest removed after TTL expiry, got raw=%q err=%v", raw, err)
-	}
-
-	mustPost(t, eng, tp.ID, "@claude 开始任务")
-	waitSignal(t, turnStarted, "timed out waiting for turn start")
-	eng.CancelAll()
-	eng.Wait()
-
-	agentMsg := persistedAgentMessage(t, st, tp.ID)
-	if strings.Contains(agentMsg.ErrorText, "服务即将退出") || strings.Contains(agentMsg.ErrorText, "Service stopping") {
-		t.Fatalf("unexpected planned-restart cancel reason after TTL expiry: %q", agentMsg.ErrorText)
-	}
 }
 
 func TestPlannedRestartCancelActiveReversibleByClearAndTTLButHardShutdownIrreversible(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	started := make(chan struct{}, 1)
-	var calls atomic.Int32
-	eng, st := setupTestEngine(t, func(ctx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-		if calls.Add(1)%2 == 1 {
-			started <- struct{}{}
-			<-ctx.Done()
-			return
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		started := make(chan struct{}, 1)
+		var calls atomic.Int32
+		eng, st := setupTestEngine(t, func(ctx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+			if calls.Add(1)%2 == 1 {
+				started <- struct{}{}
+				<-ctx.Done()
+				return
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "恢复后正常完成"})
+		})
+		tp := mustTopicTitle(t, st, "取消活跃回合后可恢复")
+		for i, expire := range []bool{false, true} {
+			mustPost(t, eng, tp.ID, "@claude 开始")
+			waitSignal(t, started, "waiting for active turn")
+			if expire {
+				eng.SetPlannedRestartTTL(100 * time.Millisecond)
+			}
+			manifest, err := eng.PreparePlannedRestart(ctx, "restart")
+			if err != nil {
+				t.Fatal(err)
+			}
+			eng.CancelAllForPlannedRestart("restart")
+			eng.Wait()
+			if !eng.isShuttingDownOrPlannedRestart() {
+				t.Fatal("expected planned restart shutdown active")
+			}
+			if expire {
+				time.Sleep(time.Until(manifest.ExpiresAt) + time.Millisecond)
+			} else if err := eng.ClearPlannedRestart(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if eng.isShuttingDownOrPlannedRestart() {
+				t.Fatal("restart still active")
+			}
+			if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicIdle {
+				t.Fatalf("expire %v: %s", expire, got.Status)
+			}
+			mustPostWait(t, eng, tp.ID, "@claude 继续")
+			if calls.Load() != int32(2*(i+1)) {
+				t.Fatal("expected a new turn after restart was abandoned")
+			}
 		}
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "恢复后正常完成"})
-	})
-	tp := mustTopicTitle(t, st, "取消活跃回合后可恢复")
-	for i, expire := range []bool{false, true} {
-		mustPost(t, eng, tp.ID, "@claude 开始")
-		waitSignal(t, started, "waiting for active turn")
-		if expire {
-			eng.SetPlannedRestartTTL(100 * time.Millisecond)
-		}
-		manifest, err := eng.PreparePlannedRestart(ctx, "restart")
-		if err != nil {
+		eng.CancelAll()
+		if err := eng.ClearPlannedRestart(ctx); err != nil {
 			t.Fatal(err)
 		}
-		eng.CancelAllForPlannedRestart("restart")
-		eng.Wait()
 		if !eng.isShuttingDownOrPlannedRestart() {
-			t.Fatal("expected planned restart shutdown active")
+			t.Fatal("hard shutdown must remain active after ClearPlannedRestart")
 		}
-		if expire {
-			time.Sleep(time.Until(manifest.ExpiresAt) + time.Millisecond)
-		} else if err := eng.ClearPlannedRestart(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if eng.isShuttingDownOrPlannedRestart() {
-			t.Fatal("restart still active")
-		}
-		if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicIdle {
-			t.Fatalf("expire %v: %s", expire, got.Status)
-		}
-		mustPostWait(t, eng, tp.ID, "@claude 继续")
-		if calls.Load() != int32(2*(i+1)) {
-			t.Fatal("expected a new turn after restart was abandoned")
-		}
-	}
-	eng.CancelAll()
-	if err := eng.ClearPlannedRestart(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if !eng.isShuttingDownOrPlannedRestart() {
-		t.Fatal("hard shutdown must remain active after ClearPlannedRestart")
-	}
+	})
 }
 
 func TestEnqueueFailureSettlesPostAndRetry(t *testing.T) {
