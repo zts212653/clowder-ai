@@ -1,9 +1,10 @@
 import {
-  ArrowUpRight, FileCode2, FileImage, FileSpreadsheet, FileText, Film, Music, Presentation,
+  ArrowUpRight, FileCode2, FileImage, FileSpreadsheet, FileText, Film, Music, Palette, Presentation,
 } from "lucide-react";
 import type { Locale, Work, WorkCardRef } from "../lib/api";
 import { openContextMenuFromEvent } from "../lib/contextMenu";
 import { getActiveLocale, tr, useI18n } from "../lib/i18n";
+import { isThemePackageFileName } from "../lib/themeTryOn";
 import { buildWorkContextMenuItems } from "../lib/works";
 import "./MessageWorkCard.css";
 
@@ -17,6 +18,7 @@ interface MessageWorkCardProps {
 }
 
 export function workFormat({ fileName = "", kind, itemCount }: WorkCardRef, locale: Locale) {
+  if (isThemePackageFileName(fileName)) return [tr("主题", "Theme", locale), Palette, "blue"] as const;
   const ext = fileName.split(".").pop()?.toLowerCase();
   switch (ext) {
     case "doc": case "docx": return ["Word", FileText, "blue"] as const;

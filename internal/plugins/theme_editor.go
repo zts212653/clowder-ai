@@ -47,18 +47,30 @@ type themeMetadata struct {
 	Version  string      `json:"version"`
 	Values   ThemeValues `json:"values"`
 }
+type ThemeExistingInfo struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	SourceType string `json:"sourceType,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+}
+
 type ThemePreview struct {
-	Manifest  themeManifest `json:"manifest"`
-	CSS       string        `json:"css"`
-	Assets    themeFiles    `json:"assets"`
-	Aliases   [2]string     `json:"aliases"`
-	Values    ThemeValues   `json:"values"`
-	Revision  string        `json:"revision"`
-	Editable  bool          `json:"editable"`
-	Conflict  bool          `json:"conflict"`
-	Flattened bool          `json:"flattened"`
-	files     themeFiles
-	meta      themeMetadata
+	Manifest     themeManifest      `json:"manifest"`
+	CSS          string             `json:"css"`
+	EffectiveCSS string             `json:"effectiveCss,omitempty"`
+	Assets       themeFiles         `json:"assets"`
+	Aliases      [2]string          `json:"aliases"`
+	Values       ThemeValues        `json:"values"`
+	Swatches     *ThemeSwatches     `json:"swatches,omitempty"`
+	Revision     string             `json:"revision"`
+	Editable     bool               `json:"editable"`
+	Conflict     bool               `json:"conflict"`
+	ConflictKind string             `json:"conflictKind,omitempty"`
+	Existing     *ThemeExistingInfo `json:"existing,omitempty"`
+	Flattened    bool               `json:"flattened"`
+	files        themeFiles
+	meta         themeMetadata
 }
 
 func themeDigest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
@@ -110,7 +122,10 @@ func verifyTheme(files themeFiles) (ThemePreview, error) {
 	v.Manifest = m
 	v.Revision = files.etag()
 	v.CSS = css
+	v.EffectiveCSS = css
 	v.Aliases = sheet.Aliases
+	sw := sheet.Swatches
+	v.Swatches = &sw
 	if raw, ok := files[editorFile]; ok {
 		var meta themeMetadata
 		if strictThemeJSON(raw, &meta) != nil {
@@ -250,15 +265,14 @@ func (m *Manager) themeConflict(reg RegistryFile, id, name, exclude string) erro
 	if exclude == "" {
 		_, used := reg.Plugins[id]
 		_, err := os.Lstat(filepath.Join(m.dir, id))
-		if used || !os.IsNotExist(err) || builtinIDSet()[id] || m.hasBundledSeedLocked(id) || id == "catcafe" || id == "minimal" {
+		if used || !os.IsNotExist(err) || isReservedThemeID(id, m.hasBundledSeedLocked) {
 			return ErrThemeConflict
 		}
 	}
-	key := nameKey(name)
-	switch key {
-	case "猫咖", "简约", "minimal", "cat cafe", "catcafe":
+	if isReservedThemeName(name) {
 		return ErrThemeConflict
 	}
+	key := nameKey(name)
 	dirs, err := os.ReadDir(m.dir)
 	if err != nil && !os.IsNotExist(err) {
 		return ErrThemeStore
@@ -286,6 +300,62 @@ func previewZip(data []byte) (ThemePreview, error) {
 	return verifyTheme(f)
 }
 
+func isReservedThemeID(id string, hasSeed func(string) bool) bool {
+	if builtinIDSet()[id] || id == "catcafe" || id == "minimal" {
+		return true
+	}
+	return hasSeed != nil && hasSeed(id)
+}
+
+func isReservedThemeName(name string) bool {
+	switch nameKey(name) {
+	case "猫咖", "简约", "minimal", "cat cafe", "catcafe":
+		return true
+	}
+	return false
+}
+
+func (m *Manager) targetThemeRevisionLocked(id string, entry RegistryEntry) (string, error) {
+	files, err := readThemeDir(filepath.Join(m.dir, id), entry.SourceType == themeOwned)
+	if err != nil {
+		return "", err
+	}
+	etag := files.etag()
+	if entry.ThemeRevision != "" && entry.ThemeRevision != etag {
+		return "", ErrThemeChanged
+	}
+	return etag, nil
+}
+
+func (m *Manager) inspectConflictLocked(reg RegistryFile, id, name string) (kind string, existing *ThemeExistingInfo) {
+	if isReservedThemeID(id, m.hasBundledSeedLocked) || isReservedThemeName(name) {
+		return "reserved", nil
+	}
+	if entry, used := reg.Plugins[id]; used {
+		if mf, err := ParseManifest(filepath.Join(m.dir, id)); err == nil && mf.Theme != nil {
+			rev, _ := m.targetThemeRevisionLocked(id, entry)
+			if rev == "" {
+				rev = entry.ThemeRevision
+			}
+			return "same_id", &ThemeExistingInfo{
+				ID:         mf.ID,
+				Name:       mf.Name,
+				Version:    mf.Version,
+				SourceType: entry.SourceType,
+				Revision:   rev,
+			}
+		}
+		return "reserved", nil
+	}
+	if _, err := os.Lstat(filepath.Join(m.dir, id)); !os.IsNotExist(err) {
+		return "reserved", nil
+	}
+	if err := m.themeConflict(reg, id, name, ""); errors.Is(err, ErrThemeConflict) {
+		return "name", nil
+	}
+	return "", nil
+}
+
 func (m *Manager) InspectTheme(data []byte) (ThemePreview, error) {
 	v, err := previewZip(data)
 	if err != nil {
@@ -293,13 +363,96 @@ func (m *Manager) InspectTheme(data []byte) (ThemePreview, error) {
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	err = m.themeConflict(m.readRegistryLocked(), v.Manifest.ID, v.Manifest.Name, "")
+	reg := m.readRegistryLocked()
+	err = m.themeConflict(reg, v.Manifest.ID, v.Manifest.Name, "")
 	if errors.Is(err, ErrThemeConflict) {
 		v.Conflict = true
+		v.ConflictKind, v.Existing = m.inspectConflictLocked(reg, v.Manifest.ID, v.Manifest.Name)
+		if v.ConflictKind == "" {
+			v.ConflictKind = "name"
+		}
 		err = nil
 	}
 	return v, err
 }
+
+// InspectThemeZip validates a theme ZIP archive without touching the plugin registry.
+func InspectThemeZip(data []byte) (ThemePreview, error) {
+	return previewZip(data)
+}
+
+// BuildThemeZip compiles a v1 appearance theme ZIP from a built-in template and optional overrides.
+func BuildThemeZip(base, id, name, author, description, version string, values ThemeValues) ([]byte, ThemePreview, error) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		base = "minimal"
+	}
+	name = strings.TrimSpace(name)
+	if !validThemeName(name) {
+		return nil, ThemePreview{}, errors.New("请输入 1–64 个字符的主题名称")
+	}
+	if isReservedThemeName(name) {
+		return nil, ThemePreview{}, ErrThemeConflict
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		id = themeID()
+	}
+	if !validPluginIDRe.MatchString(id) || !validThemePath(id) {
+		return nil, ThemePreview{}, errors.New("主题 ID 需为 1–32 位小写字母、数字、下划线或连字符")
+	}
+	if isReservedThemeID(id, nil) {
+		return nil, ThemePreview{}, ErrThemeConflict
+	}
+	tpl, err := themeTemplate(base)
+	if err != nil {
+		return nil, ThemePreview{}, fmt.Errorf("不支持的底稿模板 %q（可选 minimal 或 catcafe）", base)
+	}
+	v, err := tpl.derive(id, name, values, false)
+	if err != nil {
+		return nil, ThemePreview{}, err
+	}
+	if vStr := strings.TrimSpace(version); vStr != "" {
+		v.Manifest.Version = vStr
+	}
+	v.Manifest.Author = strings.TrimSpace(author)
+	v.Manifest.Description = strings.TrimSpace(description)
+	rawManifest, err := json.Marshal(v.Manifest)
+	if err != nil {
+		return nil, ThemePreview{}, err
+	}
+	v.files[ManifestFileName] = rawManifest
+	v, err = verifyTheme(v.files)
+	if err != nil {
+		return nil, ThemePreview{}, err
+	}
+	zipBytes, err := v.files.archive()
+	if err != nil {
+		return nil, ThemePreview{}, err
+	}
+	return zipBytes, v, nil
+}
+
+// PackThemeDir validates a theme directory with the v1 verifier and archives it into a ZIP.
+func PackThemeDir(dir string) ([]byte, ThemePreview, error) {
+	files, err := readThemeDir(dir, false)
+	if err != nil {
+		return nil, ThemePreview{}, err
+	}
+	v, err := verifyTheme(files)
+	if err != nil {
+		return nil, ThemePreview{}, err
+	}
+	if isReservedThemeID(v.Manifest.ID, nil) || isReservedThemeName(v.Manifest.Name) {
+		return nil, ThemePreview{}, ErrThemeConflict
+	}
+	zipBytes, err := v.files.archive()
+	if err != nil {
+		return nil, ThemePreview{}, err
+	}
+	return zipBytes, v, nil
+}
+
 func themeID() string { return "theme-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:20] }
 func (m *Manager) ImportTheme(data []byte, revision, mode, name string) (ThemePreview, error) {
 	// Inspect is advisory. Check conflicts once during import, under the commit lock.
@@ -310,15 +463,31 @@ func (m *Manager) ImportTheme(data []byte, revision, mode, name string) (ThemePr
 	if revision != v.Revision {
 		return v, ErrThemeChanged
 	}
-	if mode == "copy" {
+	switch mode {
+	case "copy":
 		v, err = v.derive(themeID(), name, v.Values, false)
 		if err != nil {
 			return v, err
 		}
-	} else if mode != "create" {
+		return m.writeTheme(v, "theme-zip", "", "", "")
+	case "create":
+		return m.writeTheme(v, "theme-zip", "", "", "")
+	default:
 		return v, errPackage
 	}
-	return m.writeTheme(v, "theme-zip", "", "", "")
+}
+
+// UpdateThemeFromZip atomically replaces an installed same-ID theme package only when
+// both the source ZIP revision and the installed target theme's revision still match.
+func (m *Manager) UpdateThemeFromZip(data []byte, revision, targetRevision string) (ThemePreview, error) {
+	v, err := previewZip(data)
+	if err != nil {
+		return v, err
+	}
+	if revision != v.Revision || strings.TrimSpace(targetRevision) == "" {
+		return v, ErrThemeChanged
+	}
+	return m.writeTheme(v, "theme-zip", "", "", strings.TrimSpace(targetRevision))
 }
 func (m *Manager) SaveTheme(id, match string, c ThemeChange) (ThemePreview, error) {
 	edit := id != ""
@@ -405,6 +574,25 @@ func (m *Manager) commitTheme(stage string, v ThemePreview, kind, source, revisi
 			}
 			exclude = id
 		}
+	} else if kind == "theme-zip" && match != "" {
+		// Explicit same-ID update via ZIP import: verify target is still an installed theme
+		// AND its live revision still matches what the caller inspected.
+		if isReservedThemeID(id, m.hasBundledSeedLocked) {
+			return ErrThemeConflict
+		}
+		prev, exists := reg.Plugins[id]
+		if !exists {
+			return ErrThemeChanged
+		}
+		prevMF, perr := ParseManifest(filepath.Join(m.dir, id))
+		if perr != nil || prevMF.Theme == nil {
+			return ErrThemeConflict
+		}
+		curRev, rerr := m.targetThemeRevisionLocked(id, prev)
+		if rerr != nil || curRev == "" || curRev != match {
+			return ErrThemeChanged
+		}
+		exclude = id
 	}
 	if err := m.themeConflict(reg, id, v.Manifest.Name, exclude); err != nil {
 		return err
@@ -415,6 +603,11 @@ func (m *Manager) commitTheme(stage string, v ThemePreview, kind, source, revisi
 	backup := stage + "-previous"
 	if exclude != "" {
 		e = reg.Plugins[id]
+		if kind == "theme-zip" {
+			// Imported ZIP updates never inherit local theme-editor write ownership.
+			e.SourceType = kind
+			e.Enabled = true
+		}
 		if procutil.RenameWithRetry(dst, backup) != nil {
 			return ErrThemeStore
 		}

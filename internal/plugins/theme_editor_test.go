@@ -346,3 +346,124 @@ func TestThemeScopeAndFontSource(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPackAndImportThemeUpdate(t *testing.T) {
+	t.Parallel()
+	z1, p1, err := BuildThemeZip("minimal", "retro-paper", "复古报纸", "banban", "warm newsprint", "1.0.0", ThemeValues{
+		Light:  map[string]string{"paper": "#faf6ee", "blue": "#1f7a6e"},
+		Dark:   map[string]string{"paper": "#1c1a17", "blue": "#4db6a8"},
+		Font:   "serif",
+		Radius: "small",
+	})
+	if err != nil {
+		t.Fatalf("BuildThemeZip v1: %v", err)
+	}
+	if p1.Swatches == nil || p1.Swatches.Light.Paper != "#faf6ee" || p1.Swatches.Light.Blue != "#1f7a6e" || p1.Swatches.Dark.Paper != "#1c1a17" {
+		t.Fatalf("unexpected swatches: %+v", p1.Swatches)
+	}
+	if !strings.Contains(p1.EffectiveCSS, "#faf6ee") || p1.EffectiveCSS == p1.CSS {
+		t.Fatalf("expected EffectiveCSS to include compiled overrides")
+	}
+
+	m := NewManager(t.TempDir(), nil)
+	m.SetBundledDirs()
+	insp1, err := m.InspectTheme(z1)
+	if err != nil || insp1.Conflict || insp1.ConflictKind != "" {
+		t.Fatalf("InspectTheme v1: err=%v conflict=%v kind=%q", err, insp1.Conflict, insp1.ConflictKind)
+	}
+	if _, err := m.ImportTheme(z1, insp1.Revision, "create", ""); err != nil {
+		t.Fatalf("ImportTheme create v1: %v", err)
+	}
+
+	// Build v2 with the same ID: InspectTheme should report same_id with existing metadata.
+	z2, _, err := BuildThemeZip("minimal", "retro-paper", "复古报纸 v2", "banban", "warmer", "1.1.0", ThemeValues{
+		Light: map[string]string{"paper": "#f7f1e3", "blue": "#1a6b60"},
+	})
+	if err != nil {
+		t.Fatalf("BuildThemeZip v2: %v", err)
+	}
+	insp2, err := m.InspectTheme(z2)
+	if !insp2.Conflict || insp2.ConflictKind != "same_id" || insp2.Existing == nil || insp2.Existing.ID != "retro-paper" || insp2.Existing.Revision == "" {
+		t.Fatalf("InspectTheme v2: err=%v conflict=%v kind=%q existing=%+v", err, insp2.Conflict, insp2.ConflictKind, insp2.Existing)
+	}
+	if _, err := m.ImportTheme(z2, insp2.Revision, "create", ""); !errors.Is(err, ErrThemeConflict) {
+		t.Fatalf("expected ErrThemeConflict on create over same_id, got %v", err)
+	}
+	if _, err := m.UpdateThemeFromZip(z2, insp2.Revision, ""); !errors.Is(err, ErrThemeChanged) {
+		t.Fatalf("expected ErrThemeChanged when targetRevision missing, got %v", err)
+	}
+	if _, err := m.UpdateThemeFromZip(z2, insp2.Revision, "stale-target-etag"); !errors.Is(err, ErrThemeChanged) {
+		t.Fatalf("expected ErrThemeChanged on stale targetRevision, got %v", err)
+	}
+	updated, err := m.UpdateThemeFromZip(z2, insp2.Revision, insp2.Existing.Revision)
+	if err != nil || updated.Manifest.Version != "1.1.0" || updated.Manifest.Name != "复古报纸 v2" {
+		t.Fatalf("UpdateThemeFromZip v2: err=%v manifest=%+v", err, updated.Manifest)
+	}
+
+	// Regression: Window A inspects exported ZIP of local theme-editor theme; Window B edits & saves #abc123;
+	// Window A's stale update must fail with ErrThemeChanged and preserve Window B's edit + editable=true.
+	tpl, err := m.ThemeEditor("minimal", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, err := m.SaveTheme("", "", ThemeChange{Name: "自建主题", Source: "minimal", Template: true, Revision: tpl.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exportedA, err := m.ExportTheme(owned.Manifest.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspA, err := m.InspectTheme(exportedA)
+	if err != nil || inspA.Existing == nil || inspA.Existing.Revision == "" {
+		t.Fatalf("InspectTheme exportedA: err=%v existing=%+v", err, inspA.Existing)
+	}
+	editedB, err := m.SaveTheme(owned.Manifest.ID, owned.Revision, ThemeChange{
+		Name:   "自建主题",
+		Values: ThemeValues{Light: map[string]string{"paper": "#abc123"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.UpdateThemeFromZip(exportedA, inspA.Revision, inspA.Existing.Revision); !errors.Is(err, ErrThemeChanged) {
+		t.Fatalf("stale update must fail with ErrThemeChanged, got %v", err)
+	}
+	after, err := m.ThemeEditor(owned.Manifest.ID, false)
+	if err != nil || !after.Editable || after.Values.Light["paper"] != "#abc123" || after.Revision != editedB.Revision {
+		t.Fatalf("target theme corrupted after rejected stale update: err=%v editable=%v paper=%q", err, after.Editable, after.Values.Light["paper"])
+	}
+
+	// Name collision with another theme still blocks update.
+	zOther, _, err := BuildThemeZip("catcafe", "other-theme", "另一个主题", "", "", "1.0.0", ThemeValues{})
+	if err != nil {
+		t.Fatalf("BuildThemeZip other: %v", err)
+	}
+	inspOther, err := m.InspectTheme(zOther)
+	if err != nil {
+		t.Fatalf("InspectTheme other: %v", err)
+	}
+	if _, err := m.ImportTheme(zOther, inspOther.Revision, "create", ""); err != nil {
+		t.Fatalf("ImportTheme other: %v", err)
+	}
+	zClash, _, _ := BuildThemeZip("minimal", "retro-paper", "另一个主题", "", "", "1.2.0", ThemeValues{})
+	inspClash, _ := m.InspectTheme(zClash)
+	if _, err := m.UpdateThemeFromZip(zClash, inspClash.Revision, inspClash.Existing.Revision); !errors.Is(err, ErrThemeConflict) {
+		t.Fatalf("expected ErrThemeConflict on update name clash, got %v", err)
+	}
+
+	// PackThemeDir validates and packs a directory using the same verifier.
+	dir := t.TempDir()
+	for name, data := range sampleTheme() {
+		dst := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	packed, pv, err := PackThemeDir(dir)
+	if err != nil || len(packed) == 0 || pv.Manifest.ID != "linen" {
+		t.Fatalf("PackThemeDir: err=%v id=%q len=%d", err, pv.Manifest.ID, len(packed))
+	}
+}

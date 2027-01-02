@@ -1,4 +1,4 @@
-import { checkWallpaper, decodeWallpaper, wallpaperImage, type WallpaperError } from "./wallpaperImage";
+import { checkWallpaper, decodeWallpaper, wallpaperImage, type WallpaperError } from "./wallpaperImage.ts";
 
 const listeners = new Set<() => void>();
 type State = { hasImage: boolean; transparency: number; busy: boolean; error?: WallpaperError };

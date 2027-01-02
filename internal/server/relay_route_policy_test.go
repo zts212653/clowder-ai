@@ -107,6 +107,8 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"GET /api/v1/themes/capabilities":              relayPolicyLocalOnly,
 	"POST /api/v1/themes/inspect":                  relayPolicyLocalOnly,
 	"POST /api/v1/themes/import":                   relayPolicyLocalOnly,
+	"POST /api/v1/themes/inspect-source":           relayPolicyAllowed,
+	"POST /api/v1/themes/import-source":            relayPolicyLocalOnly,
 	"POST /api/v1/themes":                          relayPolicyLocalOnly,
 	"PUT /api/v1/themes/{id}":                      relayPolicyLocalOnly,
 	"GET /api/v1/themes/{id}/editor":               relayPolicyLocalOnly,

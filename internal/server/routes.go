@@ -68,6 +68,8 @@ func (s *Server) registerSystemAndPlatformRoutes() {
 	s.mux.HandleFunc("GET /api/v1/themes/capabilities", s.themeH.HandleTheme)
 	s.mux.HandleFunc("POST /api/v1/themes/inspect", s.themeH.HandleTheme)
 	s.mux.HandleFunc("POST /api/v1/themes/import", s.themeH.HandleTheme)
+	s.mux.HandleFunc("POST /api/v1/themes/inspect-source", s.themeH.HandleThemeSource)
+	s.mux.HandleFunc("POST /api/v1/themes/import-source", s.themeH.HandleThemeSource)
 	s.mux.HandleFunc("POST /api/v1/themes", s.themeH.HandleTheme)
 	s.mux.HandleFunc("PUT /api/v1/themes/{id}", s.themeH.HandleTheme)
 	s.mux.HandleFunc("GET /api/v1/themes/{id}/editor", s.themeH.HandleTheme)

@@ -118,6 +118,8 @@ func matchRemoteAPIV1Route(method string, rest []string) bool {
 		return matchRemoteWorkRoute(method, rest)
 	case "plugins":
 		return method == http.MethodGet && len(rest) >= 4 && rest[2] == "assets"
+	case "themes":
+		return method == http.MethodPost && len(rest) == 2 && rest[1] == "inspect-source"
 	case "topics":
 		return matchRemoteTopicRoute(method, rest)
 	default:

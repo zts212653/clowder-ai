@@ -717,20 +717,18 @@ func (s *Server) engineWorksRoot() (string, error) {
 	return worksRoot, nil
 }
 
-func (s *Server) resolveWorkVersion(r *http.Request) (store.Work, store.WorkVersion, int, error) {
-	id := strings.TrimSpace(r.PathValue("id"))
-	verNum, err := strconv.Atoi(strings.TrimSpace(r.PathValue("ver")))
-	if err != nil || verNum <= 0 {
+func (s *Server) resolveWorkVersionByID(ctx context.Context, id string, verNum int) (store.Work, store.WorkVersion, int, error) {
+	if verNum <= 0 {
 		return store.Work{}, store.WorkVersion{}, http.StatusBadRequest, errors.New("invalid version number")
 	}
-	work, err := s.store.GetWork(r.Context(), id)
+	work, err := s.store.GetWork(ctx, strings.TrimSpace(id))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return store.Work{}, store.WorkVersion{}, http.StatusNotFound, err
 		}
 		return store.Work{}, store.WorkVersion{}, http.StatusInternalServerError, err
 	}
-	ver, err := s.store.GetWorkVersion(r.Context(), work.ID, verNum)
+	ver, err := s.store.GetWorkVersion(ctx, work.ID, verNum)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return store.Work{}, store.WorkVersion{}, http.StatusNotFound, err
@@ -738,6 +736,14 @@ func (s *Server) resolveWorkVersion(r *http.Request) (store.Work, store.WorkVers
 		return store.Work{}, store.WorkVersion{}, http.StatusInternalServerError, err
 	}
 	return work, ver, 0, nil
+}
+
+func (s *Server) resolveWorkVersion(r *http.Request) (store.Work, store.WorkVersion, int, error) {
+	verNum, err := strconv.Atoi(strings.TrimSpace(r.PathValue("ver")))
+	if err != nil || verNum <= 0 {
+		return store.Work{}, store.WorkVersion{}, http.StatusBadRequest, errors.New("invalid version number")
+	}
+	return s.resolveWorkVersionByID(r.Context(), r.PathValue("id"), verNum)
 }
 
 func (s *Server) resolveWorkVersionSnapshot(r *http.Request, worksRoot string) (store.Work, store.WorkVersion, string, int, error) {
