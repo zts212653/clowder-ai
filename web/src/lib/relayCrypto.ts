@@ -3,6 +3,7 @@
 // ephemeral ECDH P-256 + HKDF-SHA256 -> directional AES-256-GCM with monotonic replay protection.
 
 import { tr } from "./i18n.ts";
+import { openVaultDB } from "./relayLite.ts";
 
 const DIR_CLIENT_TO_DAEMON = 0x01;
 const DIR_DAEMON_TO_CLIENT = 0x02;
@@ -500,34 +501,11 @@ export function parsePairingInput(raw: string): PairingPayload | null {
 
 /* ==================== IndexedDB Vault (non-extractable identity + paired hosts) ==================== */
 
-const IDB_NAME = "clowder-relay-vault-v1";
 const STORE_IDENTITY = "identity";
 const STORE_HOSTS = "hosts";
 
 let memIdentity: ClientIdentity | null = null;
 const memHosts = new Map<string, PairedHost>();
-
-function openVaultDB(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === "undefined") return Promise.resolve(null);
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open(IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_IDENTITY)) {
-          db.createObjectStore(STORE_IDENTITY, { keyPath: "id" });
-        }
-        if (!db.objectStoreNames.contains(STORE_HOSTS)) {
-          db.createObjectStore(STORE_HOSTS, { keyPath: "deviceId" });
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
 
 export async function loadOrCreateClientIdentity(): Promise<ClientIdentity> {
   if (memIdentity) return memIdentity;

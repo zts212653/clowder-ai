@@ -5,8 +5,8 @@ import test from "node:test";
 
 const SRC_DIR = path.resolve(import.meta.dirname, "../src");
 
-// Per-file line budget across all stylesheets (zero legacy exemptions).
-const MAX_LINES_PER_FILE = 1200;
+// Per-file line budget across all stylesheets (aligned with catscoop 800-LOC cap, zero legacy exemptions).
+const MAX_LINES_PER_FILE = 800;
 const RETIRED_STYLESHEETS = new Set([
   "styles/app.css",
   "styles/library.css",
