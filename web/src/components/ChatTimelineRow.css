@@ -153,7 +153,6 @@
 }
 
 .msg-peer-bubble {
-  --reply-fold-bg: var(--subtle);
   max-width: 100%;
   background: var(--subtle);
   border-radius: var(--r-lg);
