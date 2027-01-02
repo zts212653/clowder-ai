@@ -13,6 +13,7 @@ import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { computeTopicRelations } from "../../lib/topicTree";
 import { topicStatusClass } from "./mobileTypes";
 import { MobileBottomSheet } from "./MobileBottomSheet";
+import "./MobileTopicSettingsSheet.css";
 
 export function shouldOpenNewTopicPicker(defaultProjectId: string | undefined, projectCount: number): boolean {
   return defaultProjectId === undefined && projectCount > 0;

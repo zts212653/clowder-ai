@@ -1,0 +1,316 @@
+/* SidebarSections — topic list scroll container, edge fades, section headers & pinned preview popover */
+
+.sb-topic-list-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.topic-list {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 0;
+  scrollbar-width: none;
+}
+
+.topic-list::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Quiet edge feather + floating thumb (Plan C: zero resting scrollbar) */
+.sb-edge-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 14px;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.sb-edge-fade.is-top {
+  top: 0;
+  background: linear-gradient(to bottom, var(--shell), transparent);
+}
+
+.sb-edge-fade.is-bottom {
+  bottom: 0;
+  background: linear-gradient(to top, var(--shell), transparent);
+}
+
+.sb-edge-fade.is-visible {
+  opacity: 1;
+}
+
+/* Same colour and width as the native thumbs in tokens.css. Sits in the 8px pane gutter,
+   clear of the row highlights that fill the list edge to edge. */
+.sb-overlay-thumb {
+  position: absolute;
+  top: 0;
+  right: calc(-2px - 4px);
+  width: 4px;
+  border-radius: 999px;
+  background: var(--scrollbar-thumb);
+  pointer-events: none;
+  z-index: 5;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.sb-topic-list-wrap:is(:hover, .is-scrolling) .sb-overlay-thumb {
+  opacity: 1;
+  transition: opacity 80ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sb-edge-fade,
+  .sb-overlay-thumb,
+  .sb-topic-list-wrap:is(:hover, .is-scrolling) .sb-overlay-thumb {
+    transition: none;
+  }
+}
+
+.sb-empty {
+  padding: 12px;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sb-empty-reset {
+  align-self: flex-start;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--blue);
+  background: var(--blue-tint);
+}
+
+.sb-empty-reset:hover {
+  filter: brightness(0.95);
+}
+
+.sb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sb-pinned-in-filter {
+  margin-bottom: 4px;
+}
+
+.sb-section-head {
+  height: 24px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.sb-section-toggle {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px;
+  margin: 0 -4px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.sb-section-toggle:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.sb-section-toggle:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -1px;
+}
+
+.sb-section-head.is-collapsed.has-unread-collapsed .sb-section-toggle {
+  color: var(--ink-2);
+}
+
+.sb-section-head.is-collapsed.has-active-collapsed .sb-section-toggle {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.sb-section-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: transform 110ms ease, opacity 120ms ease;
+}
+
+.sb-section-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+/* Collapsed keeps its arrow: nothing else says there are rows underneath. */
+:is(.sb-section-toggle:is(:hover, :focus-visible), .sb-section-head.is-collapsed) .sb-section-chevron {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .sb-section-chevron {
+    opacity: 1;
+  }
+}
+
+.sb-section-summary {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.sb-pinned-head {
+  height: 24px;
+}
+
+.sb-section-head-left {
+  flex: 1;
+  height: 100%;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sb-section-head-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+
+.sb-section-head-title {
+  min-width: 0;
+  flex: 0 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Keep the hint whole or wrap it below the visible header. */
+.sb-sort-hint {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--ink-3);
+  background: var(--subtle);
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  line-height: 1.25;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.sb-sort-hint.is-accent {
+  color: var(--blue);
+  background: var(--blue-tint);
+  font-weight: 500;
+}
+
+.sb-section-head-right {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-pinned-popover {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  pointer-events: none;
+  max-width: 260px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+:root[data-theme="dark"] .sb-pinned-popover {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.28),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.sb-pinned-popover-title {
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+  line-height: 1.25;
+  word-break: break-word;
+}
+
+.sb-pinned-popover-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  color: var(--ink-3);
+  min-width: 0;
+}
+
+.sb-pinned-popover-ico {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.sb-pinned-popover-origin {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-pinned-popover-status {
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  color: var(--ink-2);
+}

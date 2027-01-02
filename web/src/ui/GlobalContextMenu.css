@@ -1,6 +1,7 @@
 /* GlobalContextMenu — unified quiet context menu surface across all desktop views */
 
-.ctx-menu {
+.ctx-menu,
+.file-ctx-menu {
   position: fixed;
   z-index: 320;
   min-width: 184px;
@@ -18,13 +19,15 @@
   outline: none;
 }
 
-.ctx-menu-group {
+.ctx-menu-group,
+.file-ctx-group {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.ctx-menu-item {
+.ctx-menu-item,
+.file-ctx-item {
   width: 100%;
   min-width: 0;
   min-height: 30px;
@@ -37,12 +40,14 @@
   font-size: var(--text-md);
   color: var(--ink-strong);
   text-align: left;
+  text-decoration: none;
   background: transparent;
   transition: background 100ms ease, color 100ms ease;
 }
 
 .ctx-menu-item:hover:not(:disabled),
-.ctx-menu-item:focus-visible:not(:disabled) {
+.ctx-menu-item:focus-visible:not(:disabled),
+.file-ctx-item:hover:not(:disabled) {
   background: var(--hover);
   color: var(--ink-strong);
 }
@@ -57,13 +62,15 @@
   cursor: default;
 }
 
-.ctx-menu-ico {
+.ctx-menu-ico,
+.file-ctx-ico {
   flex-shrink: 0;
   color: var(--ink-2);
 }
 
 .ctx-menu-item:hover:not(:disabled) .ctx-menu-ico,
-.ctx-menu-item:focus-visible:not(:disabled) .ctx-menu-ico {
+.ctx-menu-item:focus-visible:not(:disabled) .ctx-menu-ico,
+.file-ctx-item:hover:not(:disabled) .file-ctx-ico {
   color: var(--ink-strong);
 }
 
@@ -75,7 +82,8 @@
   white-space: nowrap;
 }
 
-.ctx-menu-sep {
+.ctx-menu-sep,
+.file-ctx-sep {
   height: 1px;
   margin: 4px 6px;
   background: var(--hairline);

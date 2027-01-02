@@ -5,11 +5,13 @@ import { StrictMode, Suspense, lazy, useEffect, useState, useSyncExternalStore }
 import { createRoot } from "react-dom/client";
 import "./styles/tokens.css";
 import "./styles/primitives.css";
+import "./styles/primitives-overlays.css";
 import "./styles/layout.css";
 import { ResetProgress } from "./components/general/FactoryResetModal";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles/markdown.css";
+import "./styles/markdown-blocks.css";
 import "./styles/hljs.css";
 import "./styles/works.css";
 import "./styles/staticStatus.css";

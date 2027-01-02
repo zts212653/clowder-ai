@@ -23,6 +23,7 @@ import { toast } from "../lib/toast";
 import { useFileActions } from "../ui/FileContextMenu";
 import { FileTypeBadge } from "../ui/FileTypeIcon";
 import { RelayImage } from "../ui/RelayImage";
+import "./MessageAttachmentsStrip.css";
 
 export function formatAttSize(n: number): string {
   if (n < 1024) return `${n} B`;

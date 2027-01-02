@@ -9,6 +9,7 @@ import { NotificationsSection } from "./general/NotificationsSection";
 import { SystemSection } from "./general/SystemSection";
 import { UserProfileSection } from "./general/UserProfileSection";
 import "./GeneralSettingsTab.css";
+import "./general/AppearanceSection.css";
 
 interface GeneralSettingsTabProps {
   migrationAgents: Agent[];

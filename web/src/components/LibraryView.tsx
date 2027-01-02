@@ -24,6 +24,7 @@ import { SkillsTab } from "./library/SkillsTab";
 import { type LibraryNotice, type LibraryTab, type RunLibraryMutation } from "./library/helpers";
 import { useLibraryProblems } from "./library/useLibraryProblems";
 import "./LibraryView.css";
+import "./library/LibraryDetail.css";
 import "./LibraryRouter.css";
 import "./LibraryModals.css";
 

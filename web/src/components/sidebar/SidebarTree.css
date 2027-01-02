@@ -1,0 +1,123 @@
+/* SidebarTree — topic unit containers, subtopic indentation guides & twisties */
+
+.sb-pinned-section,
+.sb-tag-tree,
+.sb-unit-list,
+.sb-drag-unit,
+.sb-proj-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sb-drag-unit,
+.sb-proj-group {
+  position: relative;
+}
+
+.sb-drag-unit.is-dragging,
+.sb-proj-group.is-dragging {
+  opacity: 0.42;
+}
+
+.sb-tree-topic-row.has-active-collapsed {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.sb-tree-topic-row.has-active-collapsed .topic-row-title {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.sb-tree-topic-row.has-active-collapsed .sb-tree-twisty {
+  color: var(--ink-2);
+}
+
+.sb-tree-topic-row.is-subtopic .topic-row-title {
+  color: var(--ink-2);
+}
+
+.sb-tree-topic-row.is-subtopic.is-selected .topic-row-title {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.sb-tree-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hairline);
+  pointer-events: none;
+}
+
+/* The row background spans the full width, so a guide would cut through it. */
+.topic-row:is(:hover, .is-selected, .is-ctx-open, .is-located, .has-active-collapsed) > .sb-tree-guide {
+  display: none;
+}
+
+.sb-tree-sub-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 17px;
+  padding: 0 2px;
+  border-radius: 4px;
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  color: var(--ink-3);
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.sb-tree-sub-count.is-working {
+  color: var(--blue);
+  font-weight: 500;
+}
+
+.sb-tree-sub-count.is-urgent {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.sb-tree-sub-count:hover {
+  color: var(--ink-strong);
+}
+
+.sb-tree-twisty {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  flex-shrink: 0;
+  margin-left: -2px;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.sb-tree-twisty.is-hanging {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 24px;
+  margin-left: 0;
+}
+
+.sb-tree-twisty:hover {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+.sb-tree-twisty svg {
+  transition: transform 110ms ease;
+}
+
+.sb-tree-twisty.is-open svg {
+  transform: rotate(90deg);
+}

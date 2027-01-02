@@ -11,6 +11,7 @@ import { VideoPreviewPlayer } from "../VideoPreviewPlayer";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 import type { MobileSheet } from "./mobileTypes";
 import { RelayImage, useRelayMediaUrl } from "../../ui/RelayImage";
+import "./MobileFilePreviewSheet.css";
 
 export interface FilePreviewState {
   ref: string;

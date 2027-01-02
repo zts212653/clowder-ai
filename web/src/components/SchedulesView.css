@@ -105,10 +105,6 @@
   text-overflow: ellipsis;
 }
 
-.sched-rail-item.is-selected .sched-rail-name {
-  font-weight: 500;
-}
-
 .sched-rail-item.is-paused .sched-rail-name {
   color: var(--ink-3);
 }
@@ -333,6 +329,11 @@
   border-color: var(--blue);
 }
 
+.sched-inset-input.is-error {
+  border-color: var(--danger);
+  background: var(--danger-tint);
+}
+
 /* Segmented mini switch */
 .sched-toggle-chip {
   height: 25px;
@@ -399,10 +400,6 @@
   transform: translateY(-1px);
 }
 
-.sched-av-btn.is-active {
-  opacity: 1;
-}
-
 .sched-av-check {
   position: absolute;
   right: -2px;
@@ -421,7 +418,7 @@
 /* Project chips inside inset row */
 .sched-path-tag {
   height: 25px;
-  padding: 0 8px 0 8px;
+  padding: 0 8px;
   border-radius: var(--r-sm);
   background: var(--subtle);
   font-family: var(--font-code);
@@ -445,7 +442,7 @@
 
 /* Prompt Inset Card (no resize triangle, paper feel) */
 .sched-prompt-wrap {
-  padding: 12px 16px 12px;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -528,7 +525,7 @@
 }
 
 .sched-check-result {
-  padding: 12px 16px 12px;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -657,230 +654,6 @@
   align-items: center;
 }
 
-/* ============================================================
- * Visual Schedule Time Picker (matches .sched-inset-* tokens)
- * ============================================================ */
-.tp-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.tp-unit {
-  font-size: var(--text-sm);
-  color: var(--ink-2);
-}
-
-.tp-freq-seg {
-  max-width: 100%;
-  flex-wrap: wrap;
-}
-
-.tp-time-pair {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 4px;
-  height: 28px;
-  border-radius: var(--r-sm);
-  background: var(--subtle);
-  font-variant-numeric: tabular-nums;
-}
-
-.tp-time-pair .sf-trigger {
-  min-height: 24px;
-  padding: 0 4px;
-  background: transparent;
-  font-family: var(--font-code);
-  font-size: var(--text-sm);
-}
-
-.tp-time-pair .sf-trigger:hover {
-  background: var(--hover);
-}
-
-.tp-time-colon {
-  font-family: var(--font-code);
-  font-size: var(--text-sm);
-  color: var(--ink-3);
-  padding: 0 2px;
-}
-
-.tp-weekly-ctrl {
-  justify-content: flex-end;
-}
-
-.tp-weekdays {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.tp-day-btn,
-.tp-quick-btn {
-  height: 26px;
-  border-radius: var(--r-sm);
-  color: var(--ink-2);
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.tp-day-btn:hover,
-.tp-quick-btn:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
-}
-
-.tp-day-btn {
-  min-width: 26px;
-  padding: 0 4px;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.tp-day-btn.is-on {
-  background: var(--selected);
-  color: var(--ink-strong);
-  font-weight: 500;
-}
-
-.tp-quick-btn {
-  padding: 0 8px;
-  font-size: var(--text-sm);
-  background: transparent;
-}
-
-.tp-quick-btn.is-on {
-  background: var(--selected);
-  color: var(--ink-strong);
-  font-weight: 500;
-}
-
-.tp-cron-input,
-.tp-tz-input {
-  width: 200px;
-  max-width: 100%;
-  font-variant-numeric: tabular-nums;
-}
-
-.sched-inset-input.is-error {
-  border-color: var(--danger);
-  background: var(--danger-tint);
-}
-
-.tp-notice {
-  margin: 0 16px 8px;
-  padding: 8px 12px;
-  border-radius: var(--r-sm);
-  font-size: var(--text-sm);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.tp-notice.is-amber {
-  background: var(--amber-tint);
-  color: var(--amber);
-}
-
-.tp-notice.is-confirm {
-  background: var(--scene-bg);
-  box-shadow: inset 0 0 0 1px var(--hairline-strong);
-  color: var(--ink);
-}
-
-.tp-notice.is-error {
-  background: var(--danger-tint);
-  color: var(--danger);
-}
-
-.tp-notice-msg {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.tp-notice-code {
-  font-family: var(--font-code);
-  font-size: var(--text-sm);
-  padding: 2px 4px;
-  border-radius: 4px;
-  background: var(--hover);
-  color: var(--ink-strong);
-}
-
-.tp-notice-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.tp-preview-strip {
-  padding: 8px 16px;
-  background: var(--scene-bg);
-  border-top: 1px solid var(--hairline);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  font-size: var(--text-sm);
-}
-
-.tp-preview-label {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  color: var(--ink-2);
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
-.tp-preview-note {
-  color: var(--ink-3);
-  font-size: var(--text-sm);
-}
-
-.tp-preview-times {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  font-family: var(--font-code);
-  font-size: var(--text-sm);
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-
-.tp-preview-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.tp-preview-sep {
-  color: var(--ink-3);
-}
-
-.tp-preview-err {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--danger);
-  font-size: var(--text-sm);
-  flex-wrap: wrap;
-}
-
 @container sched (max-width: 720px) {
   .sched-layout {
     flex-direction: column;
@@ -931,25 +704,7 @@
     padding: 12px;
   }
 
-  .sched-inset-ctrl,
-  .tp-weekly-ctrl,
-  .tp-preview-times {
+  .sched-inset-ctrl {
     justify-content: flex-start;
-  }
-
-  .tp-notice {
-    margin: 0 12px 8px;
-  }
-
-  .tp-preview-strip {
-    padding: 8px 12px;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-  }
-
-  .tp-cron-input,
-  .tp-tz-input {
-    width: 100%;
   }
 }

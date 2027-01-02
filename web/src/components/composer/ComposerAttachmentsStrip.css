@@ -1,0 +1,176 @@
+/* ComposerAttachmentsStrip — draft image thumbnails and file attachment cards */
+
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+
+.att-thumb {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.att-thumb.is-error {
+  box-shadow: 0 0 0 1.5px var(--danger);
+}
+
+.att-thumb-btn {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  padding: 0;
+  display: block;
+}
+
+.att-thumb-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.att-thumb-busy {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-md);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+:root[data-theme="dark"] .att-thumb-busy {
+  background: rgba(20, 20, 19, 0.7);
+}
+
+.att-remove-btn {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--ink-strong);
+  color: var(--paper);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 120ms ease, transform 120ms ease;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+
+.att-thumb:hover .att-remove-btn,
+.att-thumb:focus-within .att-remove-btn,
+.att-thumb.is-error .att-remove-btn {
+  opacity: 1;
+}
+
+.att-remove-btn:hover {
+  transform: scale(1.08);
+}
+
+.att-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 236px;
+  min-height: 46px;
+  padding: 6px 6px 6px 8px;
+  border-radius: var(--r-md);
+  background: var(--subtle);
+  color: var(--ink-strong);
+  transition: background 110ms ease;
+}
+
+.att-card:hover {
+  background: var(--selected);
+}
+
+.att-card.is-error {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.att-card-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  text-align: left;
+}
+
+.att-card.is-clickable .att-card-main {
+  cursor: pointer;
+}
+
+.att-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.att-card-name {
+  font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.att-card.is-error .att-card-name {
+  color: var(--danger);
+}
+
+.att-card-meta {
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.att-card.is-error .att-card-meta {
+  color: var(--danger);
+}
+
+.att-card-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  align-self: flex-start;
+}
+
+.att-card-act {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.att-card-act:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink-strong);
+}

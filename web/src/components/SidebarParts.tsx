@@ -24,6 +24,7 @@ import {
   type TopicContextMenuState,
 } from "../ui/TopicContextMenu";
 import type { useTopicGroups } from "./sidebar/TopicGroups";
+import "./sidebar/SidebarSections.css";
 
 type SidebarStateResult = ReturnType<typeof useSidebarState>;
 type TopicGroupsManual = ReturnType<typeof useTopicGroups>;

@@ -1,0 +1,181 @@
+/* MobileMessagePopover — Anchored action popover, cat message footer & swipe-time peek rail */
+
+:root {
+  --m-pop-bg: #1e1d1b;
+  --m-pop-ink: #f8f7f4;
+  --m-pop-muted: rgba(248, 247, 244, 0.56);
+  --m-pop-div: rgba(255, 255, 255, 0.13);
+  --m-pop-hover: rgba(255, 255, 255, 0.12);
+  --m-pop-shadow: 0 10px 26px rgba(15, 15, 15, 0.24), 0 2px 6px rgba(15, 15, 15, 0.12);
+}
+
+:root[data-ui-style="catcafe"] {
+  --m-pop-bg: #26201b;
+}
+
+:root[data-theme="dark"] {
+  --m-pop-bg: #2e2d2a;
+  --m-pop-ink: #f6f4ef;
+  --m-pop-muted: rgba(246, 244, 239, 0.54);
+  --m-pop-div: rgba(255, 255, 255, 0.12);
+  --m-pop-hover: rgba(255, 255, 255, 0.1);
+  --m-pop-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.11);
+}
+
+:root[data-theme="dark"][data-ui-style="catcafe"] {
+  --m-pop-bg: #322b25;
+}
+
+/* Anchored high-contrast floating action capsule (Scheme A) */
+.m-msg-popover {
+  position: absolute;
+  z-index: 40;
+  background: var(--m-pop-bg);
+  color: var(--m-pop-ink);
+  border-radius: var(--r-md);
+  box-shadow: var(--m-pop-shadow);
+  padding: 4px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  animation: mPopIn 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes mPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.m-msg-pop-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.m-msg-pop-btn {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--m-pop-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.m-msg-pop-btn:active {
+  background: var(--m-pop-hover);
+}
+
+.m-msg-pop-btn.is-copied {
+  color: var(--green);
+}
+
+.m-msg-pop-div {
+  width: 1px;
+  height: 14px;
+  background: var(--m-pop-div);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.m-msg-pop-time {
+  font-size: var(--text-sm);
+  color: var(--m-pop-muted);
+  font-variant-numeric: tabular-nums;
+  padding: 0 8px 0 6px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* iMessage-style right-edge timestamp peek rail */
+.m-swipe-time {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translate(44px, -50%);
+  width: 38px;
+  text-align: right;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+
+.m-swipe-time.is-cat-head {
+  top: 11px;
+  width: auto;
+  padding-left: 6px;
+  background: var(--paper);
+}
+
+.m-timeline-stage.is-peeking-time .m-msg-row > .m-msg-user-wrap {
+  transform: translateX(-42px);
+}
+
+.m-timeline-stage.is-peeking-time .m-swipe-time {
+  transform: translate(0, -50%);
+  opacity: 1;
+}
+
+.m-msg-cat-footer {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: -2px;
+  margin-left: -8px;
+}
+
+.m-msg-cat-foot-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.m-msg-cat-foot-btn:active,
+.m-msg-cat-foot-btn.is-active {
+  background: var(--subtle);
+  color: var(--ink-strong);
+}
+
+.m-msg-cat-foot-btn.is-copied {
+  color: var(--green);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .m-msg-pop-btn:hover {
+    background: var(--m-pop-hover);
+  }
+
+  .m-msg-cat-foot-btn:hover {
+    background: var(--hover);
+    color: var(--ink-strong);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m-msg-popover {
+    animation: none;
+  }
+
+  .m-swipe-time {
+    transition: none;
+  }
+}

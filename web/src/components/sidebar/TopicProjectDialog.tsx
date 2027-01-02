@@ -8,6 +8,7 @@ import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { useDialogFocusTrap } from "../../lib/useDialogFocusTrap";
 import { LocalFolderPicker, shortenHomePath } from "../../ui/FolderPickerPopover";
 import { SelectField } from "../../ui/SelectField";
+import "./TopicProjectDialog.css";
 
 export function restoreTopicProjectFocus(sidebar: HTMLElement, topicId: string, trigger?: HTMLElement | null) {
   const doc = sidebar.ownerDocument;

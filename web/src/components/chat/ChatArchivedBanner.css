@@ -1,0 +1,88 @@
+/* ChatArchivedBanner — archived topic notice and restore/delete actions */
+
+.archived-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: var(--subtle);
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.archived-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.archived-banner-icon {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.archived-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.archived-delete-warn {
+  font-size: var(--text-sm);
+  color: var(--danger);
+  margin-right: 2px;
+}
+
+.archived-banner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  background: transparent;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.archived-banner-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.archived-banner-btn.is-primary {
+  background: var(--paper);
+  color: var(--ink-strong);
+  box-shadow: 0 0 0 1px var(--hairline-strong);
+}
+
+.archived-banner-btn.is-primary:hover {
+  background: var(--hover);
+}
+
+.archived-banner-btn.is-muted-danger {
+  color: var(--ink-3);
+}
+
+.archived-banner-btn.is-muted-danger:hover {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.archived-banner-btn.is-danger {
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.archived-banner-btn.is-danger:hover {
+  background: var(--danger);
+  color: #fff;
+}

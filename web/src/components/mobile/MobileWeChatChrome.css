@@ -1,0 +1,645 @@
+/* MobileWeChatChrome — Shared WeChat-style Dual-Tab Header, Full-Bleed Stream, Directory & Plus Popover */
+
+.m-wx-header {
+  min-height: calc(46px + var(--safe-top, 0px));
+  padding: calc(4px + var(--safe-top, 0px)) 12px 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--canvas);
+  flex-shrink: 0;
+  position: relative;
+  z-index: 5;
+}
+
+.m-wx-top-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.m-wx-top-tab {
+  position: relative;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.m-wx-top-tab.is-active {
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.m-wx-top-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  transform: translateX(-50%);
+  width: 18px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--blue);
+}
+
+.m-wx-tab-dot {
+  position: absolute;
+  top: 10px;
+  right: -9px;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.m-wx-tab-dot.is-attn {
+  background: var(--danger);
+}
+
+.m-wx-hdr-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.m-wx-ico-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-md);
+  color: var(--ink-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.m-wx-ico-btn:active,
+.m-wx-ico-btn.is-active {
+  background: var(--selected);
+}
+
+/* Inline search bar & scroll-away recessed WeChat search slot */
+.m-wx-inline-search {
+  min-height: calc(46px + var(--safe-top, 0px));
+  padding: calc(6px + var(--safe-top, 0px)) 12px 6px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.m-wx-inline-search-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.m-wx-cancel-btn {
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--blue);
+  padding: 4px;
+  flex-shrink: 0;
+}
+
+.m-wx-scroll-search {
+  padding: 8px 16px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.m-wx-scroll-search-btn {
+  width: 100%;
+  height: 34px;
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink-3);
+  font-size: var(--text-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.m-wx-scroll-search-btn:active {
+  background: var(--hover);
+}
+
+.m-wx-search-quick {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.m-wx-search-quick-hd {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.m-wx-search-quick-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.m-wx-quick-chip {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+}
+
+.m-wx-quick-chip.is-active {
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.m-wx-sec-hd {
+  padding: 8px 16px 4px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-3);
+  background: var(--canvas);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Edge-to-edge full-bleed WeChat paper stream & directory scroll container */
+.m-wx-stream,
+.m-wx-dir-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.m-wx-stream {
+  background: var(--paper);
+}
+
+.m-wx-row-wrap {
+  position: relative;
+  background: var(--paper);
+}
+
+.m-wx-row-wrap.is-pinned {
+  background: color-mix(in srgb, var(--ink-strong) 4.2%, var(--paper));
+}
+
+.m-wx-row-wrap.is-selected {
+  background: var(--selected);
+}
+
+.m-wx-row-wrap::after {
+  content: "";
+  position: absolute;
+  left: 74px;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--hairline);
+}
+
+.m-wx-row-wrap:last-child::after {
+  display: none;
+}
+
+.m-wx-row {
+  width: 100%;
+  min-height: 68px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.m-wx-row:active {
+  background: var(--hover);
+}
+
+.m-wx-row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.m-wx-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.m-wx-row-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.m-wx-row-name {
+  min-width: 0;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+
+.m-wx-row-wrap.is-unread .m-wx-row-name {
+  font-weight: 600;
+}
+
+.m-wx-time {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.m-wx-row-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.m-wx-row-sub {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+
+.m-wx-sub-tag {
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.m-wx-sub-tag.is-attn {
+  color: var(--amber);
+}
+
+.m-wx-sub-tag.is-err {
+  color: var(--danger);
+}
+
+.m-wx-sub-tag.is-work {
+  color: var(--green);
+}
+
+.m-wx-pin-ico {
+  color: var(--ink-3);
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+
+.m-wx-tail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.m-wx-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--blue-solid);
+  color: var(--blue-on-solid);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.m-wx-badge.is-attention {
+  background: var(--amber);
+}
+
+.m-wx-badge.is-error {
+  background: var(--danger);
+}
+
+.m-wx-badge.is-working {
+  background: var(--green);
+}
+
+/* Match the sibling chip's padding and icons without reducing the title's width. */
+.m-wx-chip-space {
+  visibility: hidden;
+  min-width: 44px;
+  padding-inline-start: calc(6px + 11px + 2px + 6px);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-wx-chip-space::before { content: attr(data-count); }
+.m-wx-row-wrap:has(> .m-wx-sub-chip[aria-expanded="true"]) .m-wx-chip-space {
+  padding-inline-start: calc(6px + 11px + 2px + 2px + 11px + 6px);
+}
+
+.m-wx-sub-chip {
+  position: absolute;
+  inset-inline-end: 16px;
+  bottom: 2px;
+  min-width: 44px;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-wx-sub-chip > span {
+  min-width: 44px;
+  justify-content: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--subtle);
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.m-wx-sub-chip.is-working > span {
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+.m-wx-sub-chip:active > span {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+/* 2x2 real cat collage for Cat Groups (desktop SocialChatsList parity) */
+.m-wx-grp-collage {
+  width: 46px;
+  height: 46px;
+  border-radius: var(--r-md);
+  background: var(--subtle);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  padding: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, 18px);
+  grid-auto-rows: 18px;
+  gap: 2px;
+  align-content: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.m-wx-grp-collage.is-single {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  padding: 0;
+}
+
+.m-wx-grp-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+/* WeChat Contacts / Projects directory view */
+.m-wx-dir-scroll {
+  background: var(--canvas);
+  padding-bottom: 16px;
+}
+
+.m-wx-dir-group {
+  background: var(--paper);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.m-wx-dir-row {
+  width: 100%;
+  min-height: 58px;
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  background: var(--paper);
+  position: relative;
+}
+
+.m-wx-dir-row::after {
+  content: "";
+  position: absolute;
+  left: 68px;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--hairline);
+}
+
+.m-wx-dir-row:last-child::after {
+  display: none;
+}
+
+.m-wx-dir-row:active {
+  background: var(--hover);
+}
+
+.m-wx-dir-row-split {
+  padding-right: 12px;
+}
+
+.m-wx-dir-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+
+.m-wx-dir-ico {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--blue-on-solid);
+}
+
+.m-wx-dir-ico.is-amber {
+  background: var(--amber);
+}
+
+.m-wx-dir-ico.is-green {
+  background: var(--green);
+}
+
+.m-wx-dir-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m-wx-dir-name {
+  font-size: var(--text-lg);
+  font-weight: 500;
+  color: var(--ink-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.m-wx-dir-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-wx-dir-sub {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-wx-dir-chev {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.m-wx-dir-chat-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-md);
+  color: var(--blue);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.m-wx-dir-chat-btn:active {
+  background: var(--blue-tint);
+}
+
+/* WeChat top-right anchored + popover menu */
+.m-wx-plus-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-popover);
+}
+
+.m-wx-plus-menu {
+  position: fixed;
+  top: calc(48px + var(--safe-top, 0px));
+  right: 12px;
+  min-width: 174px;
+  border-radius: var(--r-md);
+  background: var(--elevated);
+  color: var(--ink-strong);
+  box-shadow: var(--shadow-pop);
+  padding: 4px 0;
+  z-index: calc(var(--z-popover) + 1);
+}
+
+.m-wx-plus-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+  text-align: left;
+  position: relative;
+}
+
+.m-wx-plus-item:active {
+  background: var(--hover);
+}
+
+.m-wx-plus-item + .m-wx-plus-item::before {
+  content: "";
+  position: absolute;
+  left: calc(16px + 16px + 12px);
+  right: 12px;
+  top: 0;
+  height: 1px;
+  background: var(--hairline);
+}
+
+.m-search-hit-row {
+  align-items: flex-start;
+}
+
+.m-search-hit-snippet {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .m-wx-row:hover,
+  .m-wx-dir-row:hover,
+  .m-wx-plus-item:hover,
+  .m-wx-ico-btn:hover {
+    background: var(--hover);
+  }
+}

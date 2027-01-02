@@ -1,0 +1,70 @@
+/* MobileFilePreviewSheet — Code line viewer and image preview sheet */
+
+.m-file-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink-strong);
+}
+
+.m-file-path-bar {
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  padding: 0 4px;
+  word-break: break-all;
+}
+
+.m-file-code-card {
+  background: var(--card);
+  border-radius: var(--r-md);
+  box-shadow: var(--card-shadow);
+  overflow-x: auto;
+  padding: 8px 0;
+}
+
+.m-file-code {
+  margin: 0;
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--ink-strong);
+}
+
+.m-file-line {
+  display: flex;
+  gap: 8px;
+  padding: 0 12px 0 8px;
+}
+
+.m-file-line.is-focus {
+  background: var(--amber-tint);
+}
+
+.m-file-ln {
+  min-width: 34px;
+  text-align: right;
+  color: var(--ink-3);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.m-file-code-txt {
+  white-space: pre;
+}
+
+.m-file-img-wrap {
+  background: var(--card);
+  border-radius: var(--r-md);
+  padding: 8px;
+  display: flex;
+  justify-content: center;
+}
+
+.m-file-img {
+  max-width: 100%;
+  max-height: 60dvh;
+  border-radius: var(--r-sm);
+  object-fit: contain;
+}

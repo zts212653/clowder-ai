@@ -8,6 +8,7 @@ import { FileTypeBadge } from "../../ui/FileTypeIcon";
 import { RelayImage } from "../../ui/RelayImage";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { formatSizeShort } from "./composerUtils";
+import "./ComposerAttachmentsStrip.css";
 
 function ImageAttachmentThumb({
   att,

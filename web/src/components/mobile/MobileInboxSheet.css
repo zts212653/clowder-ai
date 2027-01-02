@@ -1,0 +1,101 @@
+/* MobileInboxSheet — Multi-host device filter pills & inbox approval cards */
+
+.m-dev-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 2px 2px 4px;
+  flex-shrink: 0;
+}
+
+.m-dev-pill {
+  height: 31px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.m-dev-pill.is-active {
+  background: var(--ink-strong);
+  color: var(--paper);
+  box-shadow: none;
+}
+
+.m-inbox-card {
+  background: var(--card);
+  border-radius: var(--r-md);
+  box-shadow: var(--card-shadow);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.m-inbox-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+
+.m-inbox-host {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.m-inbox-kind {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--amber);
+  background: var(--amber-tint);
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.m-inbox-kind.is-err {
+  color: var(--danger);
+  background: var(--danger-tint);
+}
+
+.m-inbox-kind.is-done {
+  color: var(--green);
+  background: var(--green-tint);
+}
+
+.m-inbox-card-title {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--ink-strong);
+  text-align: left;
+  line-height: 1.5;
+}
+
+.m-inbox-card > .inline-apr-card {
+  padding: 12px;
+}
+
+.m-inbox-topic-link {
+  color: var(--blue);
+  font-size: var(--text-sm);
+  flex-shrink: 0;
+}

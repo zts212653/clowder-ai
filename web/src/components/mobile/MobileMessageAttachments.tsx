@@ -5,6 +5,7 @@ import { classifyFileRefMediaKind } from "../../lib/fileRef";
 import { useI18n } from "../../lib/i18n";
 import { toast } from "../../lib/toast";
 import { RelayImage } from "../../ui/RelayImage";
+import "./MobileMessageAttachments.css";
 
 export function formatAttSize(n: number): string {
   if (n < 1024) return `${n} B`;

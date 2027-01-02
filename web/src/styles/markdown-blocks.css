@@ -1,0 +1,571 @@
+/* Markdown inline reference/mention chips, code/diff/diagram blocks & preview modals */
+
+/* Clickable workspace file path chip */
+.md-file-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: baseline;
+  font-family: var(--font-code);
+  font-size: 0.867em;
+  line-height: 1.25;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--blue-tint);
+  color: var(--blue);
+  transition: background 0.12s ease, color 0.12s ease;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.md-file-ref:hover {
+  background: color-mix(in srgb, var(--blue) 18%, transparent);
+  color: var(--blue-hover);
+}
+
+.md-file-ref-icon {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+/* Clickable published work (`work:<slug>@v1`), cross-topic (`clowder://topic/<id>`), and follow-up (`clowder://loop/<id>`) chips */
+.md-work-ref,
+.md-topic-ref,
+.md-loop-ref {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  vertical-align: baseline;
+  font-family: var(--font-body);
+  font-weight: 500;
+  line-height: 1.25;
+  padding: 0 6px;
+  margin: 0 2px;
+  border-radius: var(--r-sm);
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+  max-width: min(320px, calc(100% - 2px));
+  text-align: left;
+  background: color-mix(in srgb, var(--md-ref-accent) 10%, var(--paper));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--md-ref-accent) 24%, transparent);
+  color: var(--ink-strong);
+  cursor: pointer;
+}
+
+.md-work-ref { --md-ref-accent: var(--green); }
+.md-topic-ref { --md-ref-accent: var(--blue); color: var(--blue); }
+.md-loop-ref { --md-ref-accent: var(--amber); }
+
+button.md-work-ref:hover,
+button.md-topic-ref:hover,
+button.md-loop-ref:hover {
+  background: color-mix(in srgb, var(--md-ref-accent) 17%, var(--paper));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--md-ref-accent) 36%, transparent);
+}
+
+.md-work-ref.is-static,
+.md-topic-ref.is-static,
+.md-loop-ref.is-static {
+  cursor: default;
+}
+
+.md-work-ref-icon,
+.md-topic-ref-icon,
+.md-loop-ref-icon {
+  align-self: center;
+  flex-shrink: 0;
+  color: var(--md-ref-accent);
+  opacity: 0.92;
+}
+
+.md-work-ref-label,
+.md-topic-ref-label,
+.md-loop-ref-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-work-ref-ver {
+  flex-shrink: 0;
+  font-family: var(--font-code);
+  font-size: 0.8em;
+  font-weight: 500;
+  color: var(--green);
+  opacity: 0.9;
+}
+
+:root[data-theme="dark"] .md-work-ref,
+:root[data-theme="dark"] .md-topic-ref,
+:root[data-theme="dark"] .md-loop-ref {
+  background: color-mix(in srgb, var(--md-ref-accent) 18%, rgba(255, 255, 255, 0.06));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--md-ref-accent) 32%, transparent);
+}
+
+:root[data-theme="dark"] button.md-work-ref:hover,
+:root[data-theme="dark"] button.md-topic-ref:hover,
+:root[data-theme="dark"] button.md-loop-ref:hover {
+  background: color-mix(in srgb, var(--md-ref-accent) 26%, rgba(255, 255, 255, 0.08));
+}
+
+/* @member mention & #mode control tag pills */
+.md-mention-chip,
+.md-mode-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: calc(100% - 2px);
+  padding: 0 6px 0 2px;
+  margin: 0 2px;
+  border-radius: var(--r-sm);
+  font-weight: 500;
+  line-height: 1.25;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.md-mention-chip {
+  color: var(--ink-strong);
+  background-color: color-mix(in srgb, var(--mention-color, var(--blue)) 12%, var(--paper));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--mention-color, var(--blue)) 22%, transparent);
+}
+
+:root[data-theme="dark"] .md-mention-chip {
+  background-color: color-mix(in srgb, var(--mention-color, var(--blue)) 20%, rgba(255, 255, 255, 0.06));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--mention-color, var(--blue)) 32%, transparent);
+}
+
+.md-mention-chip.is-human {
+  color: var(--ink-strong);
+  background-color: var(--subtle);
+  box-shadow: 0 0 0 1px var(--hairline-strong);
+}
+
+.md-mention-chip.is-mention-me {
+  color: var(--blue);
+  background-color: var(--blue-tint);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 28%, transparent);
+}
+
+.md-mention-chip.is-group {
+  padding-left: 6px;
+  color: var(--blue);
+  background-color: var(--blue-tint);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 24%, transparent);
+}
+
+.md-mention-chip > .agent-avatar-wrap,
+.md-mention-chip > .human-avatar,
+.md-mention-ico {
+  align-self: center;
+  flex-shrink: 0;
+}
+
+.md-mention-ico {
+  opacity: 0.85;
+}
+
+.md-mode-chip {
+  padding-left: 6px;
+  color: var(--amber);
+  background-color: var(--amber-tint);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber) 24%, transparent);
+}
+
+:root[data-theme="dark"] .md-mode-chip {
+  color: color-mix(in srgb, var(--amber) 72%, var(--ink-strong));
+  background-color: color-mix(in srgb, var(--amber) 20%, rgba(255, 255, 255, 0.06));
+}
+
+.md-mention-chip > span:last-child,
+.md-mode-chip > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Inline Clowder cat emoticons rendered from [猫笑] shortcodes in plain text (never inside code blocks) */
+.md-cat-emote {
+  display: inline-block;
+  width: 1.44em;
+  height: 1.44em;
+  vertical-align: -0.32em;
+  margin: 0 2px;
+  object-fit: contain;
+  cursor: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.md-cat-emote.is-easter-trigger {
+  touch-action: manipulation;
+}
+
+/* Code blocks, Mermaid, SVG & Interactive HTML shared chrome */
+.md-code-block,
+.md-rich-block,
+.md-visual-wrap {
+  margin: 12px 0;
+  border-radius: var(--r-md);
+  background: var(--subtle);
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+}
+
+.md-visual-wrap {
+  background: var(--paper);
+}
+
+.md-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--subtle) 75%, transparent);
+}
+
+.md-visual-head .md-block-actions {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.md-visual-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.md-block-lang {
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-bridge-pill {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--green);
+  background: var(--green-tint);
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.md-block-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.md-head-btn {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  text-decoration: none;
+  border-bottom: none;
+}
+
+.md-head-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+  border-bottom: none;
+}
+
+.md-head-btn.is-active {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+.md-head-btn.is-copied {
+  color: var(--green);
+}
+
+.md-head-btn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.md-code-scroll {
+  overflow-x: auto;
+  position: relative;
+}
+
+.md-code-scroll.is-collapsed {
+  max-height: 360px;
+  overflow-y: hidden;
+}
+
+.md-code-scroll.is-collapsed::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44px;
+  background: linear-gradient(transparent, var(--subtle));
+  pointer-events: none;
+}
+
+.md-code-pre {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  font-family: var(--font-code);
+  font-size: var(--font-size-code);
+  line-height: 1.5;
+  color: var(--ink-strong);
+  background: transparent;
+}
+
+.md-code-scroll .md-code-pre {
+  overflow-x: visible;
+  width: max-content;
+  min-width: 100%;
+}
+
+.md-code-pre code {
+  font-family: inherit;
+  font-size: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+.md-code-fold-btn {
+  width: 100%;
+  height: 30px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  background: transparent;
+}
+
+.md-code-fold-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+/* Diff block */
+.md-diff-body {
+  padding: 6px 0;
+  overflow-x: auto;
+  font-family: var(--font-code);
+  font-size: var(--font-size-code);
+  line-height: 1.5;
+}
+
+.md-diff-line {
+  padding: 0 12px;
+  white-space: pre;
+  color: var(--ink);
+}
+
+.md-diff-line.is-add {
+  background: rgba(15, 123, 108, 0.11);
+  color: #0b6054;
+}
+
+.md-diff-line.is-del {
+  background: rgba(217, 67, 67, 0.1);
+  color: #b12a2a;
+}
+
+.md-diff-line.is-hunk {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.md-diff-line.is-meta {
+  color: var(--ink-3);
+}
+
+:root[data-theme="dark"] .md-diff-line.is-add {
+  background: rgba(77, 171, 154, 0.16);
+  color: #7dd9c8;
+}
+
+:root[data-theme="dark"] .md-diff-line.is-del {
+  background: rgba(255, 115, 105, 0.16);
+  color: #ffa29b;
+}
+
+/* Mermaid & SVG inline canvas: uses margin:0 auto on .md-svg-frame (never
+   flex justify-content:center on an overflow container) so wide diagrams fit
+   proportionally edge-to-edge and never clip into negative scroll space. */
+.md-mermaid-canvas,
+.md-svg-canvas {
+  padding: 12px 16px;
+  background: var(--paper);
+  overflow-x: auto;
+  cursor: zoom-in;
+}
+
+.md-svg-frame {
+  margin: 0 auto;
+  width: 100%;
+}
+
+.md-svg-frame > svg,
+.md-mermaid-canvas svg,
+.md-svg-canvas svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+}
+
+.md-block-warn {
+  padding: 6px 12px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--text-sm);
+  color: var(--amber);
+}
+
+/* Table expanded modal inner stage (shell styles live in MediaLightbox.css) */
+.md-table-modal-ico {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.md-table-modal-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px 16px;
+}
+
+.md-table-modal-stage thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+  padding-top: 12px;
+  padding-bottom: 8px;
+  max-width: 380px;
+}
+
+.md-table-modal-stage tbody td {
+  max-width: 440px;
+}
+
+.md-table-modal-stage tbody tr:hover {
+  background: var(--hover);
+}
+
+/* File & table preview shared header/state */
+.md-file-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.md-file-modal-meta {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.md-file-modal-state {
+  padding: 24px 16px;
+  text-align: center;
+  font-size: var(--text-md);
+  color: var(--ink-3);
+}
+
+.md-file-modal-state.is-error {
+  color: var(--danger);
+}
+
+.md-file-lines {
+  padding: 8px 0 24px;
+  font-family: var(--font-code);
+  font-size: var(--font-size-code);
+  line-height: 1.5;
+}
+
+.md-file-line {
+  display: flex;
+  align-items: flex-start;
+  padding: 0 16px 0 0;
+  min-width: fit-content;
+}
+
+.md-file-lines.is-wrap .md-file-line {
+  min-width: 0;
+}
+
+.md-file-line.is-focus {
+  background: var(--blue-tint);
+}
+
+.md-file-ln {
+  width: 52px;
+  padding-right: 12px;
+  text-align: right;
+  color: var(--ink-3);
+  user-select: none;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.md-file-ln.is-selectable {
+  cursor: pointer;
+}
+
+.md-file-ln.is-selectable:hover {
+  color: var(--blue);
+}
+
+.md-file-line.is-focus .md-file-ln {
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.md-file-code {
+  flex: 1;
+  min-width: 0;
+  white-space: pre;
+  color: var(--ink-strong);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.md-file-lines.is-wrap .md-file-code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.md-file-truncated {
+  padding: 8px 16px;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  border-top: 1px solid var(--hairline);
+}
+
+.md-block-head, .md-code-fold-btn, .md-block-warn, .md-file-ln, .md-file-truncated {
+  user-select: none;
+  -webkit-user-select: none;
+}

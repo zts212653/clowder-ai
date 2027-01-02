@@ -1,4 +1,4 @@
-/* MobileComposer — Input surface, attachments, inline mentions, queue dock, effort & stop sheets */
+/* MobileComposer — Input surface, expanded sheet, attachments strip, inline mentions & toolbar */
 
 .m-composer-wrap {
   padding: 4px 12px 6px;
@@ -100,108 +100,7 @@
   flex-shrink: 0;
 }
 
-.m-queue-dock {
-  border-radius: var(--r-md);
-  background: var(--subtle);
-  overflow: hidden;
-}
-
-.m-queue-head {
-  min-height: 34px;
-  padding: 4px 8px 4px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.m-queue-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--ink-strong);
-  min-width: 0;
-}
-
-.m-queue-cnt {
-  font-size: var(--text-xs);
-  color: var(--amber);
-  background: var(--amber-tint);
-  padding: 0 6px;
-  border-radius: 999px;
-}
-
-.m-queue-head-acts {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.m-queue-mini-btn {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--r-sm);
-  background: var(--paper);
-  color: var(--ink-2);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.m-queue-mini-btn.is-danger {
-  color: var(--danger);
-}
-
-.m-queue-list {
-  border-top: 1px solid var(--hairline);
-  padding: 4px 8px 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 150px;
-  overflow-x: hidden;
-  overflow-y: auto;
-}
-
-.m-queue-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-  border-radius: var(--r-sm);
-  background: var(--paper);
-}
-
-.m-queue-idx {
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
-  background: var(--subtle);
-  color: var(--ink-3);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.m-queue-txt {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-md);
-  color: var(--ink-strong);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.m-inline-mentions,
-.m-effort-agent-tabs {
+.m-inline-mentions {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -474,14 +373,18 @@
   flex-shrink: 0;
 }
 
-.m-mention-trigger {
-  overflow: hidden;
+.m-mention-trigger,
+.m-effort-trigger {
   height: 28px;
-  padding: 0 8px 0 4px;
   border-radius: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.m-mention-trigger {
+  overflow: hidden;
+  padding: 0 8px 0 4px;
   min-width: 0;
 }
 
@@ -489,7 +392,8 @@
   background: var(--blue-tint);
 }
 
-.m-mention-trigger:active {
+.m-mention-trigger:active,
+.m-effort-trigger:active {
   background: var(--hover);
 }
 
@@ -566,12 +470,7 @@
 }
 
 .m-effort-trigger {
-  height: 28px;
   padding: 0 8px 0 6px;
-  border-radius: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   font-size: var(--text-sm);
   font-weight: 500;
   color: var(--_ef-ink, var(--ink-2));
@@ -584,10 +483,6 @@
   background: var(--_ef-bg, var(--blue-tint));
   color: var(--_ef-ink, var(--blue));
   font-weight: 600;
-}
-
-.m-effort-trigger:active {
-  background: var(--hover);
 }
 
 .m-effort-dot {
@@ -674,167 +569,6 @@
 .m-send-btn:disabled,
 .m-queue-btn:disabled {
   opacity: 0.38;
-}
-
-.m-effort-agent-tab {
-  height: 34px;
-  padding: 0 8px 0 6px;
-  border-radius: var(--r-md);
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.m-effort-agent-tab.is-active {
-  background: var(--selected);
-  box-shadow: inset 0 0 0 1.5px var(--blue);
-}
-
-.m-effort-agent-name {
-  font-size: var(--text-md);
-  font-weight: 500;
-  color: var(--ink-strong);
-}
-
-.m-effort-card {
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.m-effort-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.m-effort-card-who {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-}
-
-.m-effort-base-hint {
-  font-size: var(--text-sm);
-  color: var(--ink-3);
-  white-space: nowrap;
-}
-
-.m-effort-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.m-effort-pill {
-  flex: 1 1 64px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: var(--r-md);
-  background: var(--subtle);
-  color: var(--_ef-ink, var(--ink-2));
-  font-size: var(--text-md);
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-}
-
-.m-effort-pill.is-active {
-  background: var(--_ef-bg, var(--blue-tint));
-  color: var(--_ef-ink, var(--blue));
-  font-weight: 600;
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--_ef-ink, var(--blue)) 42%, transparent);
-}
-
-.m-effort-footnote {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--ink-3);
-}
-
-.m-stop-row-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--danger-tint);
-  color: var(--danger);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.m-stop-all-row {
-  color: var(--danger);
-}
-
-.m-stop-all-row .m-bs-row-title {
-  color: var(--danger);
-}
-
-.m-plus-tray {
-  width: 100%;
-  border-radius: var(--r-lg);
-  background: var(--canvas);
-  box-shadow: var(--card-shadow);
-  padding: 12px 12px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.m-plus-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-}
-
-.m-plus-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0;
-}
-
-.m-plus-tile-ico {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--r-lg);
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  color: var(--ink-strong);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.m-plus-tile:active .m-plus-tile-ico {
-  background: var(--selected);
-}
-
-.m-plus-tile-lbl {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-
-.m-plus-hint {
-  text-align: center;
-  font-size: var(--text-xs);
-  color: var(--ink-3);
 }
 
 @media (hover: hover) and (pointer: fine) {

@@ -1,0 +1,174 @@
+/* MessageAttachmentsStrip — message image grids, stickers & file attachment cards */
+
+.msg-att-imgs,
+.msg-att-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.msg-att-imgs.is-right,
+.msg-att-files.is-right {
+  justify-content: flex-end;
+}
+
+.msg-att-imgs:last-child,
+.msg-att-files:last-child {
+  margin-bottom: 0;
+}
+
+.msg-att-img-btn {
+  padding: 0;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  display: block;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  max-width: 240px;
+  max-height: 200px;
+  transition: box-shadow 140ms ease;
+}
+
+.msg-att-img-btn:hover {
+  box-shadow: 0 3px 10px rgba(15, 15, 15, 0.08), 0 0 0 1px var(--hairline-strong);
+}
+
+.msg-att-imgs.is-single .msg-att-img-btn {
+  max-width: 340px;
+  max-height: 280px;
+}
+
+.msg-att-img-btn.is-sticker,
+.msg-att-imgs.is-single .msg-att-img-btn.is-sticker {
+  background: transparent;
+  box-shadow: none;
+  max-width: 144px;
+  max-height: 144px;
+}
+
+.msg-att-img-btn img {
+  display: block;
+  max-width: 100%;
+  max-height: inherit;
+  object-fit: cover;
+}
+
+.msg-att-img-btn.is-sticker img {
+  width: auto;
+  height: auto;
+  max-width: 144px;
+  max-height: 144px;
+  object-fit: contain;
+  border-radius: var(--r-md);
+}
+
+.msg-att-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 262px;
+  max-width: 100%;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  transition: box-shadow 140ms ease, background-color 140ms ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.msg-att-card:hover {
+  box-shadow: 0 3px 10px rgba(15, 15, 15, 0.075), 0 0 0 1px var(--hairline-strong);
+}
+
+:root[data-theme="dark"] .msg-att-card:hover {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36), 0 0 0 1px var(--hairline-strong);
+}
+
+.msg-att-card-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  text-align: left;
+  color: var(--ink-strong);
+  text-decoration: none;
+}
+
+button.msg-att-card-main,
+a.msg-att-card-main {
+  cursor: pointer;
+}
+
+.msg-att-card-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.msg-att-card-name {
+  font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-att-card-meta {
+  font-size: var(--text-sm);
+  line-height: 1.25;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-att-card-acts {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.msg-att-card:hover .msg-att-card-acts,
+.msg-att-card:focus-within .msg-att-card-acts,
+.msg-att-card-acts.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.msg-att-card-act {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.msg-att-card-act:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.msg-att-card-act.is-copied {
+  color: var(--green);
+}

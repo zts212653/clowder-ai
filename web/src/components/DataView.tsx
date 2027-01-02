@@ -29,6 +29,7 @@ import {
   tildePath,
 } from "./dataview/dataViewUtils";
 import "./DataView.css";
+import "./dataview/DataRowDrawer.css";
 
 interface DataViewProps {
   onOpenStorage: () => void;

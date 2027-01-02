@@ -1,0 +1,259 @@
+/* UsageCharts — split trend chart, legend & activity heatmap */
+
+.usage-trend-body {
+  display: grid;
+  --trend-height: 226px;
+  --legend-height: var(--trend-height);
+  grid-template-columns: minmax(0, 1fr) 232px;
+  gap: 24px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .usage-trend-body {
+    --trend-height: 196px;
+    --legend-height: 152px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.usage-trend-body[aria-busy="true"] {
+  visibility: hidden;
+}
+
+.usage-trend-plot {
+  position: relative;
+  height: var(--trend-height);
+  min-width: 0;
+}
+
+.usage-trend-plot text {
+  fill: var(--ink-3);
+  font: var(--text-xs) var(--font-code);
+}
+
+.usage-trend-plot .usage-tooltip {
+  top: 0;
+  min-width: 0;
+}
+
+.usage-trend-plot .usage-tooltip-row {
+  align-items: center;
+}
+
+.usage-trend-plot .usage-tooltip-row + .usage-tooltip-row {
+  margin-top: 4px;
+}
+
+.usage-trend-total {
+  border-top: 1px solid var(--hairline);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+
+.usage-trend-legend {
+  max-height: var(--legend-height);
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.usage-legend-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-sm);
+  padding: 4px 6px;
+  border-radius: var(--r-sm);
+}
+
+.usage-legend-item:hover {
+  background: var(--hover);
+}
+
+.usage-legend-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.usage-legend-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.usage-legend-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+
+.usage-legend-val {
+  font-weight: 500;
+  color: var(--ink-strong);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.usage-heat-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.usage-heat-weekdays {
+  display: grid;
+  grid-template-rows: repeat(7, 12px);
+  gap: 2px;
+  align-items: center;
+  width: 24px;
+  flex: 0 0 24px;
+  margin-top: calc(16px + 4px);
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  color: var(--ink-3);
+  user-select: none;
+}
+
+.usage-heat-weekday {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.usage-heat-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 4px 4px 6px;
+}
+
+.usage-heat-inner {
+  position: relative;
+  width: max-content;
+  padding-right: 16px;
+  box-sizing: content-box;
+}
+
+.usage-heat-months {
+  position: relative;
+  height: 16px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.usage-heat-month {
+  position: absolute;
+  top: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.usage-heat-grid {
+  display: grid;
+  grid-template-rows: repeat(7, 12px);
+  gap: 2px;
+}
+
+.usage-heat-cell {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--subtle);
+  transition: transform 0.1s ease;
+}
+
+.usage-heat-cell:hover {
+  transform: scale(1.22);
+}
+
+.usage-heat-cell.is-selected {
+  outline: 1.5px solid var(--ink-strong);
+  outline-offset: 1px;
+}
+
+.usage-heat-cell:focus {
+  outline: 1.5px solid var(--blue);
+  outline-offset: 1px;
+  position: relative;
+  z-index: 1;
+}
+
+.usage-heat-cell:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  z-index: 2;
+}
+
+.usage-heat-cell.l1 {
+  --heat-mix: 18%;
+}
+
+.usage-heat-cell.l2 {
+  --heat-mix: 38%;
+}
+
+.usage-heat-cell.l3 {
+  --heat-mix: 66%;
+}
+
+:root[data-theme="dark"] .usage-heat-cell.l1 {
+  --heat-mix: 22%;
+}
+
+:root[data-theme="dark"] .usage-heat-cell.l2 {
+  --heat-mix: 44%;
+}
+
+:root[data-theme="dark"] .usage-heat-cell.l3 {
+  --heat-mix: 72%;
+}
+
+.usage-heat-cell:is(.l1, .l2, .l3) {
+  background: color-mix(in srgb, var(--blue) var(--heat-mix), var(--paper));
+}
+
+.usage-heat-cell.l4 {
+  background: var(--blue);
+}
+
+.usage-heat-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.usage-heat-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.usage-heat-scale .usage-heat-cell {
+  cursor: default;
+}
+
+.usage-heat-scale .usage-heat-cell:hover {
+  transform: none;
+}
+
+.usage-heat-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--z-tooltip);
+  pointer-events: none;
+  max-width: 296px;
+}

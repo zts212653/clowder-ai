@@ -12,6 +12,7 @@ import {
 import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { MobileBottomSheet } from "./MobileBottomSheet";
+import "./MobileComposerSheets.css";
 
 export interface MobileMentionSheetProps {
   open: boolean;

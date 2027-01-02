@@ -14,6 +14,7 @@ import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import type { HashCandidate, MentionCandidate } from "./useComposerCompletion";
+import "./ComposerCompletionPopover.css";
 
 interface ComposerCompletionPopoverProps {
   popoverRef: RefObject<HTMLDivElement | null>;

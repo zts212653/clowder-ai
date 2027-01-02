@@ -54,6 +54,8 @@ import { StorageSettingsTab } from "./StorageSettingsTab";
 import { MembersPane, type MembersLeaveGuardHandle } from "./settings/MembersPane";
 import { useMembersDraft } from "./settings/useMembersDraft";
 import "./SettingsModal.css";
+import "./settings/MemberListSidebar.css";
+import "./settings/MembersPane.css";
 
 const FeedbackView = lazy(() =>
   import("./FeedbackView").then((m) => ({ default: m.FeedbackView })),

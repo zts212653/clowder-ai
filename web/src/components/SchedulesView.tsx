@@ -20,6 +20,7 @@ import { ScheduleRunsList } from "./schedules/ScheduleRunsList";
 import { buildScheduleSubtitle } from "./schedules/scheduleUtils";
 import { useScheduleEditor } from "./schedules/useScheduleEditor";
 import "./SchedulesView.css";
+import "./schedules/ScheduleTimeEditor.css";
 
 export { humanizeCron } from "./schedules/scheduleUtils";
 

@@ -2,6 +2,7 @@ import { AtSign, Check, Copy, CornerUpLeft, Heart, Info, Reply, Trash2 } from "l
 import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useI18n } from "../../lib/i18n";
+import "./MobileMessagePopover.css";
 
 export function MobileCatMessageFooter({
   hasCopyableBody,
