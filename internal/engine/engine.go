@@ -281,13 +281,7 @@ func (e *Engine) listResolvedAgents(ctx context.Context) ([]store.Agent, error) 
 	if err != nil {
 		return nil, err
 	}
-	e.hooks.mu.RLock()
-	fn := e.hooks.turns.agentReadiness
-	e.hooks.mu.RUnlock()
-	if fn != nil {
-		return fn(ctx, agents), nil
-	}
-	return agents, nil
+	return e.EvaluateAgentsReadiness(ctx, agents), nil
 }
 
 func (e *Engine) getResolvedAgent(ctx context.Context, id string) (store.Agent, error) {
@@ -295,13 +289,8 @@ func (e *Engine) getResolvedAgent(ctx context.Context, id string) (store.Agent, 
 	if err != nil {
 		return store.Agent{}, err
 	}
-	e.hooks.mu.RLock()
-	fn := e.hooks.turns.agentReadiness
-	e.hooks.mu.RUnlock()
-	if fn != nil {
-		if evaluated := fn(ctx, []store.Agent{ag}); len(evaluated) == 1 {
-			return evaluated[0], nil
-		}
+	if evaluated := e.EvaluateAgentsReadiness(ctx, []store.Agent{ag}); len(evaluated) == 1 {
+		return evaluated[0], nil
 	}
 	return ag, nil
 }
@@ -558,13 +547,7 @@ func (e *Engine) cancelAllWithReason(planned bool, _ string) {
 			s.active()
 		}
 	}
-	for topicID, entry := range e.endless.timers {
-		e.endless.cancelEpoch[topicID]++
-		if entry.cancel != nil {
-			entry.cancel()
-		}
-		delete(e.endless.timers, topicID)
-	}
+	e.cancelAllEndlessTimersLocked()
 	e.stopTopicWakeTimersLocked()
 	if !planned {
 		for _, up := range e.handover.upstreams {
@@ -723,26 +706,13 @@ func (e *Engine) PublishArchiveChange(ctx context.Context, tp store.Topic) {
 	}
 }
 
-func (e *Engine) AddTopicUpdatedHook(fn func(store.Topic)) {
-	if fn == nil {
-		return
-	}
-	e.hooks.mu.Lock()
-	e.hooks.topicUpdated = append(e.hooks.topicUpdated, fn)
-	e.hooks.mu.Unlock()
-}
-
 func (e *Engine) publishTopicUpdated(tp store.Topic) {
 	tp = e.ProjectTopicView(tp)
 	ev := SSEEvent{Type: "topic_updated", Data: tp}
 	e.broker.Publish(tp.ID, ev)
 	e.broker.Publish(GlobalTopicKey, ev)
 
-	e.hooks.mu.RLock()
-	hooks := make([]func(store.Topic), len(e.hooks.topicUpdated))
-	copy(hooks, e.hooks.topicUpdated)
-	e.hooks.mu.RUnlock()
-	for _, fn := range hooks {
+	for _, fn := range e.snapshotTopicUpdatedHooks() {
 		go fn(tp)
 	}
 }

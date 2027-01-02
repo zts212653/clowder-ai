@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
@@ -121,13 +120,7 @@ func (e *Engine) pendingQueuedSourceIDsForAgent(ctx context.Context, topicID, ag
 			ids[item.SourceMessageID] = true
 		}
 	}
-	e.mu.Lock()
-	if s := e.slots[slotKey{topicID: topicID, agentID: agentID}]; s != nil {
-		for _, task := range s.queue {
-			ids[task.trigger.ID] = true
-		}
-	}
-	e.mu.Unlock()
+	e.appendQueuedTriggerIDs(topicID, agentID, ids)
 	delete(ids, "")
 	delete(ids, currentTriggerID)
 	return ids
@@ -281,22 +274,8 @@ func (e *Engine) ResumePersistedQueues(ctx context.Context) {
 // scheduleDrainTopic asynchronously drains topicID while tracking the goroutine
 // in e.wg so Engine.Wait / shutdown completes before the store closes.
 func (e *Engine) scheduleDrainTopic(topicID string) {
-	if topicID == "" {
+	if topicID == "" || !e.startTask(true) {
 		return
-	}
-	e.mu.Lock()
-	expired := e.expirePlannedRestartLocked(time.Now().UTC())
-	if e.handover.shuttingDown || e.handover.draining {
-		e.mu.Unlock()
-		if expired {
-			e.deleteExpiredPlannedRestartSetting()
-		}
-		return
-	}
-	e.trackTaskLocked()
-	e.mu.Unlock()
-	if expired {
-		e.deleteExpiredPlannedRestartSetting()
 	}
 	go func() {
 		defer e.finishTask()
@@ -384,24 +363,6 @@ func (e *Engine) materializeQueueMessage(ctx context.Context, entry store.QueueE
 	return msg, nil
 }
 
-func (e *Engine) isStopping() bool {
-	e.mu.Lock()
-	expired := e.expirePlannedRestartLocked(time.Now().UTC())
-	stopping := e.handover.shuttingDown || e.handover.draining
-	e.mu.Unlock()
-	if expired {
-		e.deleteExpiredPlannedRestartSetting()
-	}
-	return stopping
-}
-
-func (e *Engine) topicDrainStopped(topicID string, stopEpoch uint64) bool {
-	e.mu.Lock()
-	stopped := e.handover.shuttingDown || e.handover.draining || e.slotCoord.topicStopEpoch[topicID] != stopEpoch
-	e.mu.Unlock()
-	return stopped
-}
-
 // tryDrainTopic scans persisted queue_entries for topicID in canonical order and launches
 // any target agent that is currently idle and not blocked by an earlier entry for the same agent.
 func (e *Engine) tryDrainTopic(topicID string) {
@@ -413,11 +374,8 @@ func (e *Engine) tryDrainTopic(topicID string) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	e.mu.Lock()
-	stopping := e.handover.shuttingDown || e.handover.draining
-	stopEpoch := e.slotCoord.topicStopEpoch[topicID]
-	e.mu.Unlock()
-	if stopping {
+	stopEpoch, active := e.activeStopEpoch(topicID)
+	if !active {
 		return
 	}
 

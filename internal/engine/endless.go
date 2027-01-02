@@ -753,3 +753,33 @@ func (e *Engine) consumeEndlessGoalRefreshOpen(topicID string) bool {
 	delete(e.endless.goalRefreshOpen, topicID)
 	return true
 }
+
+func (e *Engine) hasEndlessTimerLocked(topicID string) bool {
+	_, ok := e.endless.timers[topicID]
+	return ok
+}
+
+func (e *Engine) matchesEndlessTimerLocked(topicID string, epoch, timerID uint64) bool {
+	return e.endless.cancelEpoch[topicID] == epoch && e.endless.timers[topicID].id == timerID
+}
+
+func (e *Engine) endlessWaitingTopicIDsLocked() []string {
+	if len(e.endless.timers) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(e.endless.timers))
+	for id := range e.endless.timers {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func (e *Engine) cancelAllEndlessTimersLocked() {
+	for topicID, entry := range e.endless.timers {
+		e.endless.cancelEpoch[topicID]++
+		if entry.cancel != nil {
+			entry.cancel()
+		}
+		delete(e.endless.timers, topicID)
+	}
+}

@@ -35,10 +35,7 @@ func (tr *turnRunner) handleStartError(runReqSessID string, runErr error) bool {
 // hasQueuedOutcome reports whether the turn already arranged what follows it: a handoff, a
 // ping or an approval card (which a successor process may have staged during a hot update).
 func (tr *turnRunner) hasQueuedOutcome() bool {
-	tr.e.mu.Lock()
-	queued := tr.slot.pendingAction != nil || tr.slot.pingReason != "" || tr.slot.proposedApproval
-	tr.e.mu.Unlock()
-	if queued {
+	if tr.e.slotHasQueuedOutcome(tr.slot) {
 		return true
 	}
 	tr.seg.mu.Lock()
@@ -67,9 +64,7 @@ func (tr *turnRunner) handleEmptyReplyGuard() bool {
 	if tr.channel != store.ChannelPublic || tr.hasVisibleReply {
 		return false
 	}
-	tr.e.mu.Lock()
-	hasSideEffect := len(tr.slot.dmSentTargets) > 0
-	tr.e.mu.Unlock()
+	hasSideEffect := tr.e.slotHasSentAnyDM(tr.slot)
 	if !hasSideEffect {
 		if curID := tr.seg.currentMsgID(); curID != "" {
 			fresh, gErr := tr.e.store.GetMessage(context.Background(), curID)
@@ -148,9 +143,7 @@ func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
 	if tr.quotaFailoverHops >= maxHops {
 		return false
 	}
-	tr.e.hooks.mu.RLock()
-	qHook := tr.e.hooks.turns.onQuotaExhausted
-	tr.e.hooks.mu.RUnlock()
+	qHook := tr.e.onQuotaExhaustedHook()
 	if qHook == nil {
 		return false
 	}
@@ -345,9 +338,7 @@ func (tr *turnRunner) recordRecoveryStep(stepID, toolName, input, rawDetail stri
 		Timestamp: startNow,
 	}
 	useMsgID, useRev, stampedUse := tr.seg.appendToolUse(useEv)
-	tr.e.mu.Lock()
-	tr.slot.lastActivity = input
-	tr.e.mu.Unlock()
+	tr.e.updateSlotActivity(tr.slot, time.Time{}, input)
 	tr.e.broker.Publish(tr.task.topicID, SSEEvent{
 		Type: "tool_event",
 		Data: map[string]any{"messageId": useMsgID, "agentId": tr.agent.ID, "event": stampedUse, "rev": useRev},
@@ -405,10 +396,7 @@ func (tr *turnRunner) waitAccountLaunchStagger() bool {
 		fmt.Sprintf("同账号错峰等待 %.1fs", delay.Seconds()),
 		fmt.Sprintf("Staggering same-account launch (%.1fs)", delay.Seconds()),
 	)
-	tr.e.mu.Lock()
-	tr.slot.lastActivity = activity
-	startedAt := tr.slot.startedAt
-	tr.e.mu.Unlock()
+	startedAt, _ := tr.e.updateSlotActivity(tr.slot, time.Time{}, activity)
 
 	statusData := map[string]any{
 		"agentId":   tr.agent.ID,
@@ -425,11 +413,7 @@ func (tr *turnRunner) waitAccountLaunchStagger() bool {
 	defer timer.Stop()
 	select {
 	case <-timer.C:
-		tr.e.mu.Lock()
-		if tr.slot.lastActivity == activity {
-			tr.slot.lastActivity = i18n.Pick(tr.turnLocale, "启动中", "Starting")
-		}
-		tr.e.mu.Unlock()
+		tr.e.replaceSlotActivityIfMatch(tr.slot, activity, i18n.Pick(tr.turnLocale, "启动中", "Starting"))
 		return true
 	case <-tr.ctx.Done():
 		return false
@@ -456,10 +440,7 @@ func (tr *turnRunner) waitRecoveryDelayWithCountdown(stepID, toolName, input str
 		}
 		lastText = text
 		nowUTC := now.UTC()
-		tr.e.mu.Lock()
-		tr.slot.lastActivity = text
-		tr.slot.lastEventAt = nowUTC
-		tr.e.mu.Unlock()
+		tr.e.updateSlotActivity(tr.slot, nowUTC, text)
 		if msgID, rev, _, preview, updated := tr.seg.updateToolProgress(stepID, "", text, true); updated {
 			tr.e.broker.Publish(tr.task.topicID, SSEEvent{
 				Type: "tool_progress",

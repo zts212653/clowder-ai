@@ -138,7 +138,7 @@ loop:
 				}
 				if abortErr, shouldAbort := shouldAbortCLIRetry(ev); shouldAbort {
 					tr.errText = abortErr
-					tr.clearActiveHandle(handle)
+					tr.e.clearSlotHandle(tr.slot, handle)
 					if attemptCancel != nil {
 						attemptCancel()
 					}
@@ -150,7 +150,7 @@ loop:
 		case <-tickCh:
 			if detected := tr.checkStallTick(wd, st, attempt); detected != nil {
 				stall = detected
-				tr.clearActiveHandle(handle)
+				tr.e.clearSlotHandle(tr.slot, handle)
 				if attemptCancel != nil {
 					attemptCancel()
 				}
@@ -223,10 +223,7 @@ func (tr *turnRunner) handleSessionInit(st *attemptStreamState, ev runtime.Event
 		tr.observedEffort = eff
 	}
 	tr.publishLiveUsage(st.attemptUsage)
-	tr.e.mu.Lock()
-	tr.slot.lastEventAt = now
-	startedAt := tr.slot.startedAt
-	tr.e.mu.Unlock()
+	startedAt, _ := tr.e.updateSlotActivity(tr.slot, now, "")
 	statusData := map[string]any{
 		"agentId":     tr.agent.ID,
 		"status":      "working",
@@ -264,9 +261,7 @@ func (tr *turnRunner) handleModelUpdate(st *attemptStreamState, ev runtime.Event
 			tr.reroutedFromEffort = tr.effectiveEffort
 		}
 	}
-	tr.e.mu.Lock()
-	tr.slot.lastEventAt = now
-	tr.e.mu.Unlock()
+	tr.e.updateSlotActivity(tr.slot, now, "")
 	tr.publishLiveUsage(st.attemptUsage)
 }
 
@@ -292,11 +287,7 @@ func (tr *turnRunner) handleTextDelta(st *attemptStreamState, ev runtime.Event) 
 			Data: map[string]any{"messageId": evMsgID, "agentId": tr.agent.ID, "kind": "text", "text": "\n\n", "rev": sepRev, "timestamp": nowUTC.Format(time.RFC3339Nano)},
 		})
 	}
-	tr.e.mu.Lock()
-	tr.slot.lastEventAt = nowUTC
-	tr.slot.lastActivity = "正在输出回复"
-	tr.slot.liveTail = tail
-	tr.e.mu.Unlock()
+	tr.e.recordSlotTextDelta(tr.slot, nowUTC, tail)
 	tr.e.broker.Publish(tr.task.topicID, SSEEvent{
 		Type: "delta",
 		Data: map[string]any{"messageId": evMsgID, "agentId": tr.agent.ID, "kind": "text", "text": ev.Text, "rev": rev, "timestamp": nowUTC.Format(time.RFC3339Nano)},
@@ -319,12 +310,7 @@ func (tr *turnRunner) handleThinkingDelta(st *attemptStreamState, ev runtime.Eve
 		}
 	}
 	evMsgID, thinkStepID, rev := tr.seg.appendThinking(ev.Text, nowUTC)
-	tr.e.mu.Lock()
-	tr.slot.lastEventAt = nowUTC
-	if tr.slot.lastActivity == "" || tr.slot.lastActivity == "启动中" {
-		tr.slot.lastActivity = "正在思考"
-	}
-	tr.e.mu.Unlock()
+	tr.e.recordSlotThinking(tr.slot, nowUTC)
 	deltaData := map[string]any{
 		"messageId": evMsgID,
 		"agentId":   tr.agent.ID,
@@ -373,17 +359,7 @@ func (tr *turnRunner) handleToolUse(st *attemptStreamState, ev runtime.Event) {
 	evMsgID, rev, stampedTE := tr.seg.appendToolUse(te)
 	actSummary := summarizeToolActivity(ev.ToolName, ev.ToolInput)
 	toolPaths := extractPathsFromToolInput(ev.ToolName, ev.ToolInput, tr.cwd)
-	tr.e.mu.Lock()
-	tr.slot.lastEventAt = nowUTC
-	tr.slot.lastActivity = "调用 " + actSummary
-	tr.slot.recentTools = append(tr.slot.recentTools, actSummary)
-	if len(tr.slot.recentTools) > maxRecentToolsPerSlot {
-		tr.slot.recentTools = append([]string(nil), tr.slot.recentTools[len(tr.slot.recentTools)-maxRecentToolsPerSlot:]...)
-	}
-	if len(toolPaths) > 0 {
-		tr.slot.recentPaths = appendRecentPaths(tr.slot.recentPaths, toolPaths, maxRecentPathsPerSlot)
-	}
-	tr.e.mu.Unlock()
+	tr.e.recordSlotToolCall(tr.slot, nowUTC, actSummary, toolPaths)
 	tr.e.broker.Publish(tr.task.topicID, SSEEvent{
 		Type: "tool_event",
 		Data: map[string]any{"messageId": evMsgID, "agentId": tr.agent.ID, "event": stampedTE, "rev": rev},
@@ -406,16 +382,15 @@ func (tr *turnRunner) handleToolProgress(st *attemptStreamState, ev runtime.Even
 			rec.input = nextInput
 			st.toolUses[toolID] = rec
 		}
-		tr.e.mu.Lock()
-		tr.slot.lastEventAt = now
+		var act string
 		if isSubagentToolName(ev.ToolName) {
 			if lastLine := lastNonEmptyLine(ev.ToolOutput); lastLine != "" {
-				tr.slot.lastActivity = "子代理 · " + truncateRunes(lastLine, 56)
+				act = "子代理 · " + truncateRunes(lastLine, 56)
 			}
 		} else if ev.ToolInput != "" && nextInput != "" {
-			tr.slot.lastActivity = "调用 " + summarizeToolActivity(ev.ToolName, nextInput)
+			act = "调用 " + summarizeToolActivity(ev.ToolName, nextInput)
 		}
-		tr.e.mu.Unlock()
+		tr.e.updateSlotActivity(tr.slot, now, act)
 		payload := map[string]any{
 			"messageId": evMsgID,
 			"agentId":   tr.agent.ID,
@@ -433,10 +408,7 @@ func (tr *turnRunner) handleToolProgress(st *attemptStreamState, ev runtime.Even
 		st.lastEmptyProgressEmit[toolID] = now
 		// Empty/unmodified progress must not advance lastEventAt; broadcast the
 		// existing real timestamp so the UI's silent timer is not falsely refreshed.
-		tr.e.mu.Lock()
-		startedAt := tr.slot.startedAt
-		lastEventAt := tr.slot.lastEventAt
-		tr.e.mu.Unlock()
+		startedAt, lastEventAt := tr.e.updateSlotActivity(tr.slot, time.Time{}, "")
 		statusData := map[string]any{
 			"agentId":   tr.agent.ID,
 			"status":    "working",
@@ -513,9 +485,7 @@ func (tr *turnRunner) handleToolResult(st *attemptStreamState, ev runtime.Event)
 		Timestamp:  nowUTC,
 	}
 	evMsgID, rev, stampedTE := tr.seg.appendToolResult(te)
-	tr.e.mu.Lock()
-	tr.slot.lastEventAt = nowUTC
-	tr.e.mu.Unlock()
+	tr.e.updateSlotActivity(tr.slot, nowUTC, "")
 	tr.e.broker.Publish(tr.task.topicID, SSEEvent{
 		Type: "tool_event",
 		Data: map[string]any{"messageId": evMsgID, "agentId": tr.agent.ID, "event": stampedTE, "rev": rev},
@@ -553,11 +523,9 @@ func (tr *turnRunner) handleUsageEvent(st *attemptStreamState, ev runtime.Event)
 		DurationMS:       ev.DurationMS,
 		APIDurationMS:    ev.APIDurationMS,
 	}
-	tr.e.mu.Lock()
 	if advanced {
-		tr.slot.lastEventAt = nowUTC
+		tr.e.updateSlotActivity(tr.slot, nowUTC, "")
 	}
-	tr.e.mu.Unlock()
 	tr.publishLiveUsage(st.attemptUsage)
 	return advanced
 }

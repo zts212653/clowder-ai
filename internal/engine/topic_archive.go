@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -158,14 +157,8 @@ func (e *Engine) validateArchiveCaller(ctx context.Context, targetTopicID, fromA
 }
 
 func (e *Engine) unarchiveTopicOrCancelDeferred(ctx context.Context, tp store.Topic, fromAgentID string) (TopicArchiveResult, error) {
-	if fromAgentID != "" && !tp.Archived {
-		e.mu.Lock()
-		if s := e.slots[slotKey{topicID: tp.ID, agentID: fromAgentID}]; s != nil && s.busy && s.pendingArchive != nil {
-			s.pendingArchive = nil
-			e.mu.Unlock()
-			return TopicArchiveResult{Topic: tp, Applied: true, Deferred: true}, nil
-		}
-		e.mu.Unlock()
+	if fromAgentID != "" && !tp.Archived && e.cancelPendingArchiveForAgent(tp.ID, fromAgentID) {
+		return TopicArchiveResult{Topic: tp, Applied: true, Deferred: true}, nil
 	}
 	if !tp.Archived {
 		return TopicArchiveResult{Topic: tp, Applied: false}, nil
@@ -178,84 +171,21 @@ func (e *Engine) unarchiveTopicOrCancelDeferred(ctx context.Context, tp store.To
 }
 
 func (e *Engine) checkBusyOrDeferArchive(ctx context.Context, tp store.Topic, targetIDs []string, fromAgentID string, subtree, force bool) (bool, error) {
-	e.mu.Lock()
-	var selfSlot *agentSlot
-	if fromAgentID != "" {
-		key := slotKey{topicID: tp.ID, agentID: fromAgentID}
-		if s := e.slots[key]; s != nil && s.busy {
-			selfSlot = s
-		} else if len(e.remoteSlots[key]) > 0 {
-			e.mu.Unlock()
-			return false, fmt.Errorf("%w: 当前话题正处于热交接排空期，请稍后再归档", ErrTopicArchiveBusy)
-		}
+	deferred, remoteBusy, hasHandoff, busyByTopic := e.claimArchiveOrCollectBusy(tp.ID, targetIDs, fromAgentID, subtree, force)
+	if remoteBusy {
+		return false, fmt.Errorf("%w: 当前话题正处于热交接排空期，请稍后再归档", ErrTopicArchiveBusy)
 	}
-	if selfSlot != nil && selfSlot.pendingAction != nil {
-		e.mu.Unlock()
+	if hasHandoff {
 		return false, fmt.Errorf("%w: 本轮已登记交接（handoff），不能同时归档本话题", ErrTopicArchiveBusy)
 	}
-	if !force {
-		skipTopic, skipAgent := "", ""
-		if selfSlot != nil {
-			skipTopic, skipAgent = tp.ID, fromAgentID
-		}
-		busyByTopic := e.collectBusyTopicsLocked(targetIDs, skipTopic, skipAgent)
-		if selfSlot != nil && selfSlot.activeParallel != nil && len(busyByTopic[tp.ID]) == 0 {
-			busyByTopic[tp.ID] = []string{"并行汇总"}
-		}
-		if len(busyByTopic) > 0 {
-			e.mu.Unlock()
-			return false, e.formatBusyArchiveError(ctx, tp, busyByTopic)
-		}
+	if len(busyByTopic) > 0 {
+		return false, e.formatBusyArchiveError(ctx, tp, busyByTopic)
 	}
-	if selfSlot != nil {
-		selfSlot.pendingArchive = &pendingArchiveRequest{subtree: subtree, force: force}
-		e.mu.Unlock()
+	if deferred {
 		applog.Info("engine", "topic.archive.defer", "topic", applog.ShortID(tp.ID), "agent", fromAgentID, "subtree", subtree, "force", force)
 		return true, nil
 	}
-	e.mu.Unlock()
 	return false, nil
-}
-
-func (e *Engine) collectBusyTopicsLocked(topicIDs []string, skipTopicID, skipAgentID string) map[string][]string {
-	want := make(map[string]bool, len(topicIDs))
-	for _, id := range topicIDs {
-		want[id] = true
-	}
-	out := make(map[string][]string)
-	add := func(topicID, label string) {
-		if want[topicID] && !slices.Contains(out[topicID], label) {
-			out[topicID] = append(out[topicID], label)
-		}
-	}
-	for k, s := range e.slots {
-		if !want[k.topicID] || s == nil {
-			continue
-		}
-		if k.topicID == skipTopicID && skipAgentID != "" && k.agentID == skipAgentID {
-			if len(s.queue) > 0 {
-				add(k.topicID, "@"+k.agentID+"(排队中)")
-			}
-			continue
-		}
-		if s.busy || len(s.queue) > 0 {
-			add(k.topicID, "@"+k.agentID)
-		}
-	}
-	for k, list := range e.remoteSlots {
-		if want[k.topicID] && len(list) > 0 && !(k.topicID == skipTopicID && skipAgentID != "" && k.agentID == skipAgentID) {
-			add(k.topicID, "@"+k.agentID)
-		}
-	}
-	for _, id := range topicIDs {
-		if e.slotCoord.pendingParallelFinals[id] > 0 {
-			add(id, "并行汇总")
-		}
-	}
-	for _, labels := range out {
-		sort.Strings(labels)
-	}
-	return out
 }
 
 func (e *Engine) formatBusyArchiveError(ctx context.Context, root store.Topic, busyByTopic map[string][]string) error {
@@ -283,13 +213,7 @@ func (e *Engine) formatBusyArchiveError(ctx context.Context, root store.Topic, b
 // executeDeferredArchive runs a turn-end archive request once the requesting slot has
 // exited. Returns true when archiving succeeded and took over topic settlement.
 func (e *Engine) executeDeferredArchive(topicID string, req *pendingArchiveRequest) bool {
-	if req == nil {
-		return false
-	}
-	e.mu.Lock()
-	shuttingDown := e.handover.shuttingDown
-	e.mu.Unlock()
-	if shuttingDown {
+	if req == nil || e.isShuttingDown() {
 		return false
 	}
 
@@ -301,9 +225,7 @@ func (e *Engine) executeDeferredArchive(topicID string, req *pendingArchiveReque
 		}
 	}
 	if !req.force {
-		e.mu.Lock()
-		busy := e.collectBusyTopicsLocked(targetIDs, "", "")
-		e.mu.Unlock()
+		busy := e.collectBusyTopics(targetIDs, "", "")
 		if len(busy) > 0 {
 			applog.Info("engine", "topic.archive.defer_skipped", "topic", applog.ShortID(topicID), "reason", "busy")
 			e.publishSystemNotice(topicID, "话题中出现新的运行中任务，已取消本轮结束后的自动归档。")

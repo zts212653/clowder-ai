@@ -98,12 +98,9 @@ func (e *Engine) QueueHandoff(ctx context.Context, in QueueHandoffInput) (QueueH
 		Title:      strings.TrimSpace(in.Title),
 	}
 
-	e.mu.Lock()
-	s := e.slots[slotKey{topicID: tp.ID, agentID: fromID}]
-	if s == nil || !s.busy {
-		hasRemote := len(e.remoteSlots[slotKey{topicID: tp.ID, agentID: fromID}]) > 0
-		e.mu.Unlock()
-		if hasRemote {
+	out := e.queuePendingHandoffOnSlot(tp.ID, fromID, incoming, thenExplicit, loc)
+	if out.err != nil {
+		if out.hasRemote {
 			inCopy := in
 			inCopy.TopicID = tp.ID
 			inCopy.FromAgentID = fromID
@@ -111,48 +108,27 @@ func (e *Engine) QueueHandoff(ctx context.Context, in QueueHandoffInput) (QueueH
 				return res, rErr
 			}
 		}
-		return QueueHandoffResult{}, errNotInActiveTurn
-	}
-	if s.effectiveChannel() == store.ChannelDM && s.activeCrossTopicDM {
-		e.mu.Unlock()
-		err := errors.New("跨话题私聊回合不能直接触发本话题公屏交接，请通过 peer send --topic <原话题ID> 回复对方")
-		if i18n.IsEnglish(loc) {
-			err = errors.New("cross-topic DM turns cannot trigger a public handoff in this topic; reply via peer send --topic <originTopicId> instead")
+		if out.crossTopicDM {
+			applog.Warn("engine", "handoff.reject",
+				"topic", applog.ShortID(tp.ID),
+				"from", fromID,
+				"channel", string(store.ChannelDM),
+				"crossTopicDM", true,
+				"err", out.err.Error(),
+			)
+		} else if out.conflictErr {
+			applog.Warn("engine", "handoff.conflict",
+				"topic", applog.ShortID(tp.ID),
+				"from", fromID,
+				"targets", strings.Join(targets, ","),
+				"err", out.err.Error(),
+			)
 		}
-		applog.Warn("engine", "handoff.reject",
-			"topic", applog.ShortID(tp.ID),
-			"from", fromID,
-			"channel", string(store.ChannelDM),
-			"crossTopicDM", true,
-			"err", err.Error(),
-		)
-		return QueueHandoffResult{}, err
+		return QueueHandoffResult{}, out.err
 	}
-	activeChannel := s.effectiveChannel()
-	if s.pendingArchive != nil {
-		e.mu.Unlock()
-		return QueueHandoffResult{}, errors.New(i18n.Pick(loc,
-			"本轮已安排归档话题，不能再发起交接（如需取消归档请先运行 clowder topic unarchive）",
-			"this turn has scheduled topic archiving and cannot queue a handoff (run `clowder topic unarchive` first to cancel)",
-		))
-	}
-	wasExisting := s.pendingAction != nil
-	merged, mergedThenExplicit, addedTargets, updatedTargets, mergeErr := mergePendingHandoff(
-		fromID, s.pendingAction, s.pendingThenExplicit, incoming, thenExplicit, loc,
-	)
-	if mergeErr != nil {
-		e.mu.Unlock()
-		applog.Warn("engine", "handoff.conflict",
-			"topic", applog.ShortID(tp.ID),
-			"from", fromID,
-			"targets", strings.Join(targets, ","),
-			"err", mergeErr.Error(),
-		)
-		return QueueHandoffResult{}, mergeErr
-	}
-	s.pendingAction = &merged
-	s.pendingThenExplicit = mergedThenExplicit
-	e.mu.Unlock()
+	merged, mergedThenExplicit := out.merged, out.mergedThenExplicit
+	activeChannel, wasExisting := out.activeChannel, out.wasExisting
+	addedTargets, updatedTargets := out.addedTargets, out.updatedTargets
 
 	thenMode := handoffThenMode(merged.ThenNotify, mergedThenExplicit)
 	if wasExisting {
@@ -355,9 +331,7 @@ func mergePendingHandoff(
 }
 
 func (e *Engine) supportedEffortLevelsForAgent(ag store.Agent) []string {
-	e.hooks.mu.RLock()
-	resolver := e.hooks.turns.effortLevels
-	e.hooks.mu.RUnlock()
+	resolver := e.effortLevelsResolver()
 	if resolver != nil {
 		// The resolver already applies adapter defaults. An empty result can mean
 		// that the selected model explicitly disallows effort overrides.

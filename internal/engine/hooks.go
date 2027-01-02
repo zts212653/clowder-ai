@@ -457,3 +457,62 @@ func (e *Engine) notifyTurnRecord(rec TurnRecord) {
 		fn(rec)
 	}
 }
+
+func (e *Engine) beforeRunHook() func(ctx context.Context, req TurnBindingRequest) (TurnAccountBinding, error) {
+	e.hooks.mu.RLock()
+	fn := e.hooks.turns.beforeRun
+	e.hooks.mu.RUnlock()
+	return fn
+}
+
+func (e *Engine) onQuotaExhaustedHook() func(ctx context.Context, req TurnBindingRequest) (TurnAccountBinding, bool) {
+	e.hooks.mu.RLock()
+	fn := e.hooks.turns.onQuotaExhausted
+	e.hooks.mu.RUnlock()
+	return fn
+}
+
+func (e *Engine) defaultEffortLookup() func(ctx context.Context, adapter, model string) string {
+	e.hooks.mu.RLock()
+	fn := e.hooks.turns.defaultEffort
+	e.hooks.mu.RUnlock()
+	return fn
+}
+
+func (e *Engine) effortLevelsResolver() func(agent store.Agent) []string {
+	e.hooks.mu.RLock()
+	fn := e.hooks.turns.effortLevels
+	e.hooks.mu.RUnlock()
+	return fn
+}
+
+// SetEventCheckRunner injects the cross-platform check script executor (backed by internal/scheduler).
+func (e *Engine) SetEventCheckRunner(fn EventCheckRunner) {
+	e.hooks.mu.Lock()
+	e.hooks.eventCheckRunner = fn
+	e.hooks.mu.Unlock()
+}
+
+func (e *Engine) getEventCheckRunner() EventCheckRunner {
+	e.hooks.mu.RLock()
+	fn := e.hooks.eventCheckRunner
+	e.hooks.mu.RUnlock()
+	return fn
+}
+
+func (e *Engine) AddTopicUpdatedHook(fn func(store.Topic)) {
+	if fn == nil {
+		return
+	}
+	e.hooks.mu.Lock()
+	e.hooks.topicUpdated = append(e.hooks.topicUpdated, fn)
+	e.hooks.mu.Unlock()
+}
+
+func (e *Engine) snapshotTopicUpdatedHooks() []func(store.Topic) {
+	e.hooks.mu.RLock()
+	hooks := make([]func(store.Topic), len(e.hooks.topicUpdated))
+	copy(hooks, e.hooks.topicUpdated)
+	e.hooks.mu.RUnlock()
+	return hooks
+}

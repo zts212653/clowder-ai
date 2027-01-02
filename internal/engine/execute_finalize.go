@@ -45,7 +45,7 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 	tr.stopFlusher()
 	msg, initialSeq, rawReply, finalThinking, finalTools, segHasProgress, didSplit, allSegMsgIDs, unansweredSteerIDs := tr.seg.finish()
 	cleanReply := strings.TrimSpace(rawReply)
-	sig := tr.consumeSlotSignals()
+	sig := tr.e.consumeSlotSignals(tr.slot)
 	suppressReturn = sig.suppressReturn
 
 	sourceIDs := tr.sourceMsgIDs(allSegMsgIDs)
@@ -106,7 +106,7 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 	if sig.archive != nil {
 		_ = e.store.DeleteDeferredApprovalsByMessages(context.Background(), task.topicID, sourceIDs)
 		tr.emitTurnCompletedHooks(msg, true)
-		tr.armDeferredArchive(sig.archive)
+		tr.e.setSlotDeferredArchive(tr.slot, sig.archive)
 		return status, true
 	}
 
@@ -116,12 +116,6 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 	tr.emitTurnCompletedHooks(msg, sig.suppressPeerBroadcast())
 	tr.completePublicTurn(msg, sig)
 	return status, suppressReturn
-}
-
-func (tr *turnRunner) armDeferredArchive(req *pendingArchiveRequest) {
-	tr.e.mu.Lock()
-	tr.slot.deferredArchive = req
-	tr.e.mu.Unlock()
 }
 
 func (tr *turnRunner) completePublicTurn(reply store.Message, sig turnSlotSignals) {
@@ -140,38 +134,11 @@ func (tr *turnRunner) completePublicTurn(reply store.Message, sig turnSlotSignal
 	}
 }
 
-func (tr *turnRunner) consumeSlotSignals() turnSlotSignals {
-	tr.e.mu.Lock()
-	defer tr.e.mu.Unlock()
-	act := tr.slot.pendingAction
-	explicit := act != nil && (act.Action == "handoff" || act.Action == "parallel")
-	sig := turnSlotSignals{
-		pingReason:           tr.slot.pingReason,
-		proposedApproval:     tr.slot.proposedApproval,
-		peerRepliedOutOfBand: tr.slot.peerRepliedOutOfBand,
-		act:                  act,
-		archive:              tr.slot.pendingArchive,
-		explicit:             explicit,
-		suppressReturn:       tr.slot.proposedApproval || tr.slot.pingReason != "" || explicit,
-		cancelReason:         tr.slot.cancelReason,
-		cancelTopicNote:      tr.slot.cancelTopicNote,
-	}
-	tr.slot.pendingAction = nil
-	tr.slot.pendingThenExplicit = false
-	tr.slot.pendingArchive = nil
-	tr.slot.finalizing = true
-	tr.slot.cancelReason = ""
-	tr.slot.cancelTopicNote = ""
-	return sig
-}
-
 func (tr *turnRunner) publishMessageDoneAndIdle(msg store.Message) {
 	e := tr.e
 	task := tr.task
 	e.broker.Publish(task.topicID, SSEEvent{Type: "message_done", Data: msg})
-	e.mu.Lock()
-	hasQueued := len(tr.slot.queue) > 0
-	e.mu.Unlock()
+	hasQueued := e.slotHasQueue(tr.slot)
 	if !(msg.Status == store.StatusInterrupted && hasQueued) {
 		tr.publishAgentStatus(map[string]any{"agentId": tr.agent.ID, "status": "idle"})
 	}
@@ -348,7 +315,7 @@ func (tr *turnRunner) tryDiscardEmptySplitTail(
 	tr.publishAgentStatus(map[string]any{"agentId": tr.agent.ID, "status": "idle"})
 	if deferArchive != nil {
 		_ = e.store.DeleteDeferredApprovalsByMessages(context.Background(), task.topicID, deferredSourceIDs)
-		tr.armDeferredArchive(deferArchive)
+		tr.e.setSlotDeferredArchive(tr.slot, deferArchive)
 		return true, true
 	}
 	tr.completePublicTurn(prevMsg, sig)
@@ -686,10 +653,7 @@ func (tr *turnRunner) mirrorQuietDMReply(msg store.Message) {
 		replyTopicID = task.replyToTopicID
 		isCrossReply = true
 	}
-	e.mu.Lock()
-	alreadySent := tr.slot.dmSentTargets[slotKey{topicID: replyTopicID, agentID: task.replyToAgentID}]
-	e.mu.Unlock()
-	if alreadySent {
+	if e.slotHasDMSentTo(tr.slot, slotKey{topicID: replyTopicID, agentID: task.replyToAgentID}) {
 		return
 	}
 
@@ -717,11 +681,7 @@ func (tr *turnRunner) mirrorQuietDMReply(msg store.Message) {
 		triggerMsg = backMsg
 	}
 
-	targetKey := slotKey{topicID: replyTopicID, agentID: task.replyToAgentID}
-	e.mu.Lock()
-	targetActive := (e.slots[targetKey] != nil && e.slots[targetKey].busy) || len(e.remoteSlots[targetKey]) > 0
-	targetStopEpoch := e.slotCoord.topicStopEpoch[replyTopicID]
-	e.mu.Unlock()
+	targetActive, targetStopEpoch := e.targetActiveWithStopEpoch(replyTopicID, task.replyToAgentID)
 	if !targetActive {
 		if isCrossReply {
 			e.publishTopicSnapshot(replyTopicID)
@@ -742,10 +702,7 @@ func (tr *turnRunner) mirrorQuietDMReply(msg store.Message) {
 		return
 	}
 
-	e.mu.Lock()
-	drainingOrStopping := e.handover.draining || e.handover.shuttingDown || e.handover.resetPending
-	e.mu.Unlock()
-	if drainingOrStopping {
+	if e.isStoppingOrResetting() {
 		return
 	}
 
