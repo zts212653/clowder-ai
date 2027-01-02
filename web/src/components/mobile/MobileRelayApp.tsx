@@ -256,6 +256,7 @@ interface MobileRelayMainBodyProps {
   openingFriendDeviceId: string | null;
   onOpenEvolution: (apr: Approval, opts?: EvolutionDetailOpenOptions) => void;
   onOpenSheet: (s: MobileSheet) => void;
+  onOpenNewTopic: (defaultProjectId?: string) => void;
   onChangeWorkbenchSection: (s: MobileWorkbenchSection) => void;
   onRetryConnection: () => void;
   onJumpAttention: () => void;
@@ -327,7 +328,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
           onScroll={scroll.handleTimelineScroll} onUserScrollIntent={scroll.handleUserScrollIntent}
           onJumpToBottom={() => scroll.jumpToBottom(true)}
           onLoadOlder={() => void session.handleLoadOlderMessages()}
-          onOpenDevices={() => p.onOpenSheet("devices")} onOpenNewTopic={() => p.onOpenSheet("newTopic")}
+          onOpenDevices={() => p.onOpenSheet("devices")} onOpenNewTopic={() => p.onOpenNewTopic()}
           onRetryConnection={p.onRetryConnection}
           onSelectTopic={(tid) => {
             if (!host.topics.some((t) => t.id === tid)) void host.loadActiveHostData();
@@ -364,7 +365,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
         onSelectTopic={(tid, mid, targetSeq) => p.onOpenTopic(tid, undefined, mid, targetSeq)}
         onOpenFriendChat={p.onOpenFriendChat}
         openingFriendDeviceId={p.openingFriendDeviceId}
-        onTopicsChange={host.setTopics} onOpenNewTopic={() => p.onOpenSheet("newTopic")}
+        onTopicsChange={host.setTopics} onOpenNewTopic={p.onOpenNewTopic}
         onOpenDevices={() => p.onOpenSheet("devices")} onRetryConnection={p.onRetryConnection} showToast={p.showToast}
         pendingShare={p.pendingShare}
         onClearPendingShare={p.onClearPendingShare}
@@ -436,10 +437,10 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const inTopicView = topicPath.length > 0;
   const [workbenchSection, setWorkbenchSection] = useState<MobileWorkbenchSection>("home");
   const [sheet, setSheet] = useState<MobileSheet>(() =>
-    shouldOpenDevicesSheetOnBoot(relayClient.getSnapshot().hosts.length, initialPairError)
-      ? "devices"
-      : "none",
+    shouldOpenDevicesSheetOnBoot(relayClient.getSnapshot().hosts.length, initialPairError) ? "devices" : "none",
   );
+  const [newTopicProjectId, setNewTopicProjectId] = useState<string | undefined>(undefined);
+  const openNewTopicSheet = useCallback((pid?: string) => { setNewTopicProjectId(pid); setSheet("newTopic"); }, []);
   const [composerFocused, setComposerFocused] = useState(false);
   const [externalFillRequest, setExternalFillRequest] = useState<{
     id: number;
@@ -574,7 +575,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 onExitTopic={exitTopic} onOpenTopic={openTopicFullScreen}
                 onOpenFriendChat={openFriendChat} openingFriendDeviceId={openingFriendDeviceId}
                 onOpenEvolution={evo.open}
-                onOpenSheet={setSheet} onChangeWorkbenchSection={setWorkbenchSection}
+                onOpenSheet={setSheet} onOpenNewTopic={openNewTopicSheet} onChangeWorkbenchSection={setWorkbenchSection}
                 onRetryConnection={handleRetryConnection} onJumpAttention={handleJumpAttention}
                 onFocusMessage={requestFocusMessage} onOpenFilePreview={handleOpenFilePreview}
                 onFillComposer={handleFillComposer} onOpenLightbox={setLightboxImg}
@@ -594,7 +595,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 />
               )}
               <MobileRelayOverlays
-                sheet={sheet} initialPairError={initialPairError} host={host} session={session}
+                sheet={sheet} newTopicDefaultProjectId={newTopicProjectId} initialPairError={initialPairError} host={host} session={session}
                 leadAgent={derived.leadAgent} filePreview={filePreview} lightboxImg={lightboxImg}
                 resolvedLightbox={derived.resolvedLightbox} evo={evo} L={L} closeSheet={closeSheet}
                 setLightboxImg={setLightboxImg} handleOpenFilePreview={handleOpenFilePreview}

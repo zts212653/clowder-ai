@@ -650,7 +650,7 @@ test("mobile branches preserve filtered matches and cap large families in chats 
       view, topics: list, projects, L, activeHost: { deviceId: "test", online: true },
       agentById: new Map(), topicPendingCounts: new Map(), onChangeView() {},
     }));
-    for (const view of [{ drill: { kind: "project", key: "p", title: "项目甲" } }, { quick: "pinned" }]) {
+    for (const view of [{ rail: "p" }, { quick: "pinned" }]) {
       const folded = render(view);
       assert.match(folded, /1 个子会话干活中.*1\/41/s);
       assert.doesNotMatch(folded, /活跃分支|<button[^>]*>(?:(?!<\/button>).)*<button/s);
@@ -658,10 +658,10 @@ test("mobile branches preserve filtered matches and cap large families in chats 
       assert.match(open, /活跃分支.*历史分支.*还有 26 条/s);
       assert.equal(open.match(/历史分支/g)?.length, 14);
     }
-    const directory = render({ tab: "projects" });
-    assert.match(directory, /1 条话题 · 父话题.*m-wx-work-dot/s);
-    assert.doesNotMatch(directory, /99\+/);
-    const active = { quick: "active", searchOpen: true, drill: { kind: "project", key: "other" } };
+    const railView = render({ rail: "p" });
+    assert.match(railView, /aria-label="项目切换轨".*项目甲.*m-rail-dot/s);
+    assert.doesNotMatch(railView, /99\+/);
+    const active = { quick: "active", searchOpen: true, rail: "other" };
     assert.match(render(active), /活跃分支.*↳ 父话题.*进度/s);
     const working = render(active, [{ ...root, status: "working" }, ...topics.slice(1)]);
     assert.match(working, /aria-expanded="true".*活跃分支/s);
@@ -786,37 +786,41 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     }));
     assert.match(chatsFiltered, /常规项目话题/);
     assert.match(chatsFiltered, /好友来信协作事项/);
-    assert.match(chatsFiltered, /class="m-topic-friend"[^>]*title="好友来信"><span class="human-avatar-wrap"[^>]*width:46px/);
-    assert.ok(chatsFiltered.indexOf("m-topic-friend") < chatsFiltered.indexOf("好友来信协作事项"));
+    assert.match(chatsFiltered, /class="m-topic-friend"[^>]*title="好友来信"><span class="human-avatar-wrap"[^>]*width:18px/);
     assert.doesNotMatch(chatsFiltered, /m-dot is-idle/);
-    assert.match(chatsFiltered, /class="m-topic-avatar-empty"/);
-    assert.match(chatsFiltered, /class="agent-avatar-wrap"[^>]*width:46px/);
+    assert.match(chatsFiltered, /class="agent-avatar-wrap"[^>]*width:18px/);
+    assert.doesNotMatch(chatsFiltered, /class="agent-avatar-wrap"[^>]*width:46px/);
     assert.equal((chatsFiltered.match(/working-ring/g) ?? []).length, 1);
     assert.match(chatsFiltered, /m-dot is-needs-reply/);
-    assert.match(chatsFiltered, /role="tab"[^>]*><span>全部<\/span>/);
-    assert.match(chatsFiltered, /role="tab"[^>]*><span>项目<\/span>/);
+    assert.doesNotMatch(chatsFiltered, /role="tab"[^>]*><span>全部<\/span>/);
     assert.doesNotMatch(chatsFiltered, /好友事项/);
     assert.doesNotMatch(chatsFiltered, /好友与群聊/);
     assert.doesNotMatch(chatsFiltered, /猫咖核心群/);
     assert.doesNotMatch(chatsFiltered, /Felix/);
 
-    // B1 Projects directory tab surfaces status summaries and bound projects cleanly.
-    const chatsProjects = renderToStaticMarkup(React.createElement(MobileChatsTab, {
-      view: { tab: "projects" },
+    // Scheme B persistent left project rail isolates per-project threads, hides redundant project pills, and passes locked project to New Topic.
+    const { buildProjectRailMeta } = await vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx");
+    const { MobileNewTopicSheet } = await vite.ssrLoadModule("/src/components/mobile/MobileTopicSettingsSheet.tsx");
+    const projects = [
+      { id: "p-1", name: "clowder-ai", path: "/repo/clowder-ai", createdAt: "" },
+      { id: "p-2", name: "clowder-ai-air", path: "/repo/clowder-ai-air", createdAt: "" },
+      { id: "p-3", name: "heinote", path: "/repo/heinote", createdAt: "" },
+    ];
+    const meta = buildProjectRailMeta(projects);
+    assert.notEqual(meta.get("p-1")?.abbr, meta.get("p-2")?.abbr);
+    const railTopics = [
+      makeTopic({ id: "t-p1", title: "左轨实装", status: "working", unreadCount: 2, projects: [projects[0]] }),
+      makeTopic({ id: "t-p1-pin", title: "置顶巡检", pinned: true, projects: [projects[0]] }),
+      makeTopic({ id: "t-p3", title: "表格底栏", projects: [projects[2]] }),
+    ];
+    const chatsRail = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      view: { rail: "p-1" },
       onChangeView() {},
       activeHost: host,
       activeTopic: undefined,
       topicPendingCounts: new Map(),
-      topics: [
-        makeTopic({
-          id: "t-proj",
-          title: "微信化改造",
-          status: "working",
-          unreadCount: 2,
-          projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
-        }),
-      ],
-      projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
+      topics: railTopics,
+      projects,
       agentById: new Map(),
       hostConnecting: false,
       hostDataLoading: false,
@@ -828,10 +832,25 @@ test("mobile primary tabs render loading copy instead of false empty states whil
       onOpenDevices() {},
       onRetryConnection() {},
     }));
-    assert.match(chatsProjects, /干活中/);
-    assert.match(chatsProjects, /待你处理/);
-    assert.match(chatsProjects, /clowder-ai/);
-    assert.match(chatsProjects, /1 条话题 · 微信化改造/);
+    assert.match(chatsRail, /aria-label="项目切换轨"/);
+    assert.match(chatsRail, /aria-label="在 clowder-ai 新建话题"/);
+    assert.match(chatsRail, /左轨实装.*置顶常驻.*置顶巡检/s);
+    assert.doesNotMatch(chatsRail, /表格底栏/);
+    assert.doesNotMatch(chatsRail, /m-rail-proj-pill/);
+
+    const lockedSheet = renderToStaticMarkup(React.createElement(MobileNewTopicSheet, {
+      open: true,
+      defaultProjectId: "p-3",
+      activeHost: host,
+      activeTopic: undefined,
+      projects,
+      L,
+      onClose() {},
+      setTopics() {},
+      onTopicCreated() {},
+      showToast() {},
+    }));
+    assert.match(lockedSheet, /在 heinote 新建话题/);
 
     // MobileFriendsSheet Scheme B renders dual-tab header (消息 | 通讯录), 2x2 group collage, and clean stream without per-row online dots.
     const { default: MobileFriendsSheet } = await vite.ssrLoadModule("/src/components/mobile/MobileFriendsSheet.tsx");

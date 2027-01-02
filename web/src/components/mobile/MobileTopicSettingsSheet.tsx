@@ -15,6 +15,7 @@ import { MobileBottomSheet } from "./MobileBottomSheet";
 
 export interface MobileNewTopicSheetProps {
   open: boolean;
+  defaultProjectId?: string;
   activeHost: RelayHostState | undefined;
   activeTopic: Topic | undefined;
   projects: Project[];
@@ -66,28 +67,23 @@ function MobileNewTopicProjectPicker({
 }
 
 export function MobileNewTopicSheet({
-  open,
-  activeHost,
-  activeTopic,
-  projects,
-  L,
-  onClose,
-  setTopics,
-  onTopicCreated,
-  showToast,
+  open, defaultProjectId, activeHost, activeTopic, projects, L, onClose, setTopics, onTopicCreated, showToast,
 }: MobileNewTopicSheetProps) {
+  const initialProjectId = defaultProjectId ?? activeTopic?.projects[0]?.id ?? "";
   const [newTopicTitle, setNewTopicTitle] = useState("");
-  const [newTopicProjectId, setNewTopicProjectId] = useState("");
+  const [newTopicProjectId, setNewTopicProjectId] = useState(initialProjectId);
   const [creatingTopic, setCreatingTopic] = useState(false);
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       setNewTopicTitle("");
-      setNewTopicProjectId(activeTopic?.projects[0]?.id ?? "");
+      setNewTopicProjectId(initialProjectId);
     }
     wasOpenRef.current = open;
-  }, [open, activeTopic]);
+  }, [open, initialProjectId]);
+
+  const selectedProject = projects.find((p) => p.id === newTopicProjectId);
 
   const handleCreateTopicSubmit = async () => {
     if (!activeHost || creatingTopic) return;
@@ -116,7 +112,7 @@ export function MobileNewTopicSheet({
       ariaLabel={L("新建话题", "New Topic")}
       header={
         <>
-          <h3>{L("新建话题", "New Topic")}</h3>
+          <h3>{selectedProject ? L(`在 ${selectedProject.name} 新建话题`, `New Topic in ${selectedProject.name}`) : L("新建话题", "New Topic")}</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
             <X size={16} />
           </button>
