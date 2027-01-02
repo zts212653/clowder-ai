@@ -111,7 +111,7 @@ func TestCompleteCopyHash(t *testing.T) {
 	}
 	place := func(want bool) {
 		t.Helper()
-		changed, e := m.placeSkill(src, dst, "demo", true)
+		changed, e := m.newSyncRound().placeSkill(src, dst, "demo", true)
 		if e != nil || changed != want {
 			t.Fatal(changed, e)
 		}
@@ -174,14 +174,14 @@ func TestCopyHashLinkedContent(t *testing.T) {
 	if err := procutil.LinkDir(target, filepath.Join(root, "nested")); err != nil {
 		t.Fatal(err)
 	}
-	first, e := m.copyHash(root)
+	first, e := m.newSyncRound().copyHash(root)
 	if e != nil {
 		t.Fatal(e)
 	}
 	if err := os.WriteFile(file, []byte("two"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if h, e := m.copyHash(root); e != nil || h == first {
+	if h, e := m.newSyncRound().copyHash(root); e != nil || h == first {
 		t.Fatal(h, e)
 	}
 	// Directory junctions work on Windows without developer privileges.
@@ -190,7 +190,7 @@ func TestCopyHashLinkedContent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, e := m.copyHash(root); e != nil {
+	if _, e := m.newSyncRound().copyHash(root); e != nil {
 		t.Fatal(e)
 	}
 	if err := os.Remove(file); err != nil {
@@ -199,7 +199,7 @@ func TestCopyHashLinkedContent(t *testing.T) {
 	if err := os.Remove(target); err != nil {
 		t.Fatal(err)
 	}
-	if h, e := m.copyHash(root); e == nil || h != "" {
+	if h, e := m.newSyncRound().copyHash(root); e == nil || h != "" {
 		t.Fatal("broken link produced hash", h, e)
 	}
 }

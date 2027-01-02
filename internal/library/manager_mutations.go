@@ -373,31 +373,33 @@ func (m *Manager) SetMCPAgents(name string, agents []string, all bool) (SyncResu
 	return res, err
 }
 
-func (m *Manager) mutateMCPWithCleanup(name string, cleanup bool, mutate func(*Library) error) (SyncResult, error) {
-	var cleanRes *MCPCleanupResult
-	if cleanup {
-		err := m.withLockedLibrary(func(lib *Library, _ bool) error {
-			idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
-			if idx < 0 {
-				return fmt.Errorf("MCP server %q not found", name)
-			}
-			cr, changed := m.cleanupLibraryMCPLocked(lib, lib.MCP[idx])
-			cleanRes = &cr
-			if changed {
-				return m.saveLocked(lib)
-			}
-			return nil
-		})
-		if err != nil {
-			return SyncResult{Cleanup: cleanRes}, err
+func (m *Manager) mutateMCPWithCleanup(name string, cleanup bool, mutate func(*Library, int)) (SyncResult, error) {
+	// Use one library snapshot: cleanup must not race a replacement of the same name.
+	var res SyncResult
+	var cleaned *MCPCleanupResult
+	err := m.withLockedLibrary(func(lib *Library, fresh bool) error {
+		idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
+		if idx < 0 {
+			return fmt.Errorf("MCP server %q not found", name)
 		}
-		if len(cleanRes.Failed) > 0 {
-			return SyncResult{SyncedAt: cleanRes.Sync.SyncedAt, Changed: cleanRes.Sync.Changed, Problems: cleanRes.Sync.Problems, Cleanup: cleanRes}, nil
+		if cleanup {
+			cr, err := m.cleanupMCPResidualLocked(lib, name)
+			cleaned = &cr
+			if err != nil {
+				return err
+			}
+			if len(cr.Failed) > 0 {
+				res = cr.Sync
+				return nil
+			}
 		}
-	}
-	res, err := m.mutateAndSync(syncMCPOnly, mutate)
-	res.Cleanup = cleanRes
-	if err == nil {
+		mutate(lib, idx)
+		var err error
+		res, err = m.saveAndSyncLocked(lib, fresh, syncMCPOnly)
+		return err
+	})
+	res.Cleanup = cleaned
+	if err == nil && (cleaned == nil || len(cleaned.Failed) == 0) {
 		m.notifyRouterChanged()
 	}
 	return res, err
@@ -405,42 +407,27 @@ func (m *Manager) mutateMCPWithCleanup(name string, cleanup bool, mutate func(*L
 
 func (m *Manager) ToggleMCP(name string, enabled bool, cleanupExternal ...bool) (SyncResult, error) {
 	wantCleanup := !enabled && len(cleanupExternal) > 0 && cleanupExternal[0]
-	return m.mutateMCPWithCleanup(name, wantCleanup, func(lib *Library) error {
-		for i := range lib.MCP {
-			if lib.MCP[i].Name != name {
-				continue
+	return m.mutateMCPWithCleanup(name, wantCleanup, func(lib *Library, idx int) {
+		s := &lib.MCP[idx]
+		if enabled {
+			if !s.AllAgents && len(s.Agents) == 0 && len(s.PausedAgents) > 0 {
+				s.Agents = slices.Clone(s.PausedAgents)
 			}
-			s := &lib.MCP[i]
-			if !enabled {
-				if !s.Disabled {
-					s.PausedAgents = append([]string(nil), s.Agents...)
-					s.Disabled = true
-				}
-			} else {
-				s.Disabled = false
-				if !s.AllAgents && len(s.Agents) == 0 && len(s.PausedAgents) > 0 {
-					s.Agents = append([]string(nil), s.PausedAgents...)
-				}
-				s.PausedAgents = nil
-			}
-			return nil
+			s.PausedAgents = nil
+		} else if !s.Disabled {
+			s.PausedAgents = slices.Clone(s.Agents)
 		}
-		return fmt.Errorf("MCP server %q not found", name)
+		s.Disabled = !enabled
 	})
 }
 
 func (m *Manager) DeleteMCP(name string, cleanupExternal ...bool) (SyncResult, error) {
 	wantCleanup := len(cleanupExternal) > 0 && cleanupExternal[0]
-	return m.mutateMCPWithCleanup(name, wantCleanup, func(lib *Library) error {
-		idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
-		if idx < 0 {
-			return fmt.Errorf("MCP server %q not found", name)
-		}
+	return m.mutateMCPWithCleanup(name, wantCleanup, func(lib *Library, idx int) {
 		lib.MCP = slices.Delete(lib.MCP, idx, idx+1)
 		for _, p := range lib.Projects {
 			delete(p.Servers, name)
 		}
-		return nil
 	})
 }
 

@@ -216,10 +216,10 @@ type copyHashEntry struct{ stamp, hash string }
 
 // copyHash is called under the manager write lock, only for physical copies.
 // Discovery digests can truncate large trees and cannot validate a copy.
-func (m *Manager) copyHash(src string) (string, error) {
+func (m *syncRound) copyHash(src string) (string, error) {
 	root := resolveSkillDirPath(src)
 	key := procutil.PathKey(root)
-	if h, ok := m.roundHashes[key]; ok {
+	if h, ok := m.hashes[key]; ok {
 		return h, nil
 	}
 	stamp := computeSkillTreeStamp(root)
@@ -243,8 +243,9 @@ func (m *Manager) copyHash(src string) (string, error) {
 			m.copyHashes[key] = copyHashEntry{stamp.stamp, h}
 		}
 	}
-	if m.roundHashes != nil {
-		m.roundHashes[key] = h
+	if m.hashes == nil {
+		m.hashes = make(map[string]string)
 	}
+	m.hashes[key] = h
 	return h, nil
 }

@@ -152,7 +152,7 @@ func removeAllForce(path string) error {
 
 // stageSkillEntry prepares a managed skill link (symlink or Windows NTFS junction)
 // or copy in a sibling path next to dst.
-func (m *Manager) stageSkillEntry(src, staged string, asCopy bool) error {
+func (m *syncRound) stageSkillEntry(src, staged string, asCopy bool) error {
 	if !asCopy {
 		if err := linkSkillDirFn(src, staged); err == nil {
 			return nil

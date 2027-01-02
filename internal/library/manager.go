@@ -38,11 +38,9 @@ type Manager struct {
 	mcpFileCache     *statCache[[]parsedMCPServer]
 	skillMetaCache   *statCache[skillMetaEntry]
 	skillDigestCache *skillDigestCache
-	// Protected by mu. roundHashes lives only during one sync.
-	roundHashes    map[string]string
-	copyHashes     map[string]copyHashEntry
-	instrFileCache *statCache[string]
-	viewFlight     viewFlightGroup
+	copyHashes       map[string]copyHashEntry
+	instrFileCache   *statCache[string]
+	viewFlight       viewFlightGroup
 }
 
 // SetClowderBin sets the executable path used when writing managed stdio entries such as clowder-router.
@@ -269,7 +267,7 @@ func (m *Manager) saveLocked(lib *Library) error {
 }
 
 func (m *Manager) syncLocked(lib *Library, targets []*Target) SyncResult {
-	return m.syncWithOptions(lib, targets, syncOptions{})
+	return m.newSyncRound().syncWithOptions(lib, targets, syncOptions{})
 }
 
 type syncOptions struct {
@@ -361,19 +359,17 @@ func (o syncOptions) replacesProblem(p Problem, skillFilter, checkedSkillScopes,
 	}
 }
 
-func (m *Manager) beginRoundHashes() func() {
-	if m.roundHashes != nil {
-		return func() {}
-	}
-	m.roundHashes = make(map[string]string)
-	return func() { m.roundHashes = nil }
+// A syncRound shares physical copy hashes across takeover, global and
+// project targets. Only stamped, reusable hashes survive on the manager.
+type syncRound struct {
+	*Manager
+	hashes map[string]string
 }
 
-func (m *Manager) syncWithOptions(lib *Library, targets []*Target, opts syncOptions) SyncResult {
+func (m *Manager) newSyncRound() *syncRound { return &syncRound{Manager: m} }
+
+func (m *syncRound) syncWithOptions(lib *Library, targets []*Target, opts syncOptions) SyncResult {
 	skillFilter := opts.skillFilter()
-	if !opts.skipSkills {
-		defer m.beginRoundHashes()()
-	}
 	if opts.refresh {
 		clear(m.copyHashes)
 	}
@@ -417,6 +413,10 @@ func (m *Manager) mutateAndSync(opts syncOptions, fn func(lib *Library) error) (
 	if err := fn(lib); err != nil {
 		return SyncResult{}, err
 	}
+	return m.saveAndSyncLocked(lib, isFresh, opts)
+}
+
+func (m *Manager) saveAndSyncLocked(lib *Library, isFresh bool, opts syncOptions) (SyncResult, error) {
 	if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
 		return SyncResult{}, err
 	}
@@ -429,7 +429,7 @@ func (m *Manager) mutateAndSync(opts syncOptions, fn func(lib *Library) error) (
 	} else {
 		targets = m.targets()
 	}
-	res := m.syncWithOptions(lib, targets, opts)
+	res := m.newSyncRound().syncWithOptions(lib, targets, opts)
 	if err := m.saveLocked(lib); err != nil {
 		return res, err
 	}

@@ -98,7 +98,7 @@ func (m *Manager) SyncBuiltinSkills() (res SyncResult, err error) {
 		if len(changed) == 0 {
 			return nil
 		}
-		res = m.syncWithOptions(lib, m.targets(), syncOptions{skipInstr: true, skipMCP: true, skillNames: changed, refresh: true})
+		res = m.newSyncRound().syncWithOptions(lib, m.targets(), syncOptions{skipInstr: true, skipMCP: true, skillNames: changed, refresh: true})
 		return m.saveLocked(lib)
 	})
 	return res, err
@@ -159,7 +159,7 @@ func (m *Manager) SyncPluginResources(desired PluginBundledResources) (SyncResul
 		if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
 			return err
 		}
-		res = m.syncWithOptions(lib, m.targets(), syncOptions{
+		res = m.newSyncRound().syncWithOptions(lib, m.targets(), syncOptions{
 			skipInstr:  true,
 			skipMCP:    !mcpChanged,
 			skipSkills: len(changedSkills) == 0,

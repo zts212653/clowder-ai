@@ -138,7 +138,7 @@ type skillDirGroup struct {
 	members []*Target
 }
 
-func (m *Manager) syncSkills(lib *Library, targets []*Target, skillFilter map[string]bool, res *SyncResult) map[string]bool {
+func (m *syncRound) syncSkills(lib *Library, targets []*Target, skillFilter map[string]bool, res *SyncResult) map[string]bool {
 	if lib.Applied == nil {
 		lib.Applied = map[string]Applied{}
 	}
@@ -183,7 +183,7 @@ func groupSkillTargets(targets []*Target) []*skillDirGroup {
 	return groups
 }
 
-func (m *Manager) syncSkillGroup(lib *Library, g *skillDirGroup, copyMode bool, skillFilter map[string]bool, res *SyncResult) bool {
+func (m *syncRound) syncSkillGroup(lib *Library, g *skillDirGroup, copyMode bool, skillFilter map[string]bool, res *SyncResult) bool {
 	t := g.primary
 	desired := map[string]bool{}
 	for _, sk := range lib.Skills {
@@ -252,7 +252,7 @@ func (m *Manager) syncSkillGroup(lib *Library, g *skillDirGroup, copyMode bool, 
 	return checkedDir
 }
 
-func (m *Manager) placeDesiredSkills(g *skillDirGroup, desired map[string]bool, copyMode bool, res *SyncResult) []string {
+func (m *syncRound) placeDesiredSkills(g *skillDirGroup, desired map[string]bool, copyMode bool, res *SyncResult) []string {
 	t := g.primary
 	agents := g.memberIDs()
 	names := make([]string, 0, len(desired))
@@ -360,7 +360,7 @@ func removeSkillEntry(dst string) error {
 	return procutil.RemoveAll(dst)
 }
 
-func (m *Manager) placeSkill(src, dst, name string, asCopy bool) (bool, error) {
+func (m *syncRound) placeSkill(src, dst, name string, asCopy bool) (bool, error) {
 	if err := ensureWritableSkillsDir(filepath.Dir(dst)); err != nil {
 		return false, err
 	}
