@@ -15,6 +15,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/server/commons"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -25,7 +26,7 @@ func TestStorageEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	s := &Server{mux: http.NewServeMux(), store: st}
+	s := &Server{mux: http.NewServeMux(), store: st, commonsH: commons.NewHandler(nil)}
 	s.registerStorage()
 	defer s.storage.Close()
 	request := func(method, route, body, ip string) int {
@@ -133,7 +134,7 @@ func storageRepo(t *testing.T, repo string) *Server {
 	if _, err := st.EnsureProject(t.Context(), "repo", repo); err != nil {
 		t.Fatal(err)
 	}
-	return &Server{store: st}
+	return &Server{store: st, commonsH: commons.NewHandler(nil)}
 }
 
 func mergedTarget(t *testing.T, s *Server) storage.Entry {
@@ -437,7 +438,7 @@ func TestStorageLinkedParentScratchParity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s := &Server{store: st}
+	s := &Server{store: st, commonsH: commons.NewHandler(nil)}
 	s.SetCommonsDataPath(aliasDB)
 	src := s.storageSources()
 	src.Scope = storage.ScopeClowder

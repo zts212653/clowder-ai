@@ -2,13 +2,12 @@ package diagnostics
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/relay"
+	"github.com/meow-club/clowder-ai-air/internal/server/httpx"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -111,63 +110,56 @@ func (h *TelemetryHandler) NotifyActivity() {
 	}
 }
 
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
-}
-
-func writeErr(w http.ResponseWriter, status int, err error) {
-	writeJSON(w, status, map[string]string{"error": err.Error()})
-}
-
 func (h *TelemetryHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.reporter == nil {
-		writeJSON(w, http.StatusOK, relay.TelemetryStatus{})
+		httpx.WriteJSON(w, http.StatusOK, relay.TelemetryStatus{})
 		return
 	}
 	st, err := h.reporter.Status(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		httpx.WriteErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, st)
+	httpx.WriteJSON(w, http.StatusOK, st)
 }
 
 func (h *TelemetryHandler) HandlePreview(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.reporter == nil {
-		writeErr(w, http.StatusServiceUnavailable, errors.New("telemetry reporter unavailable"))
+		httpx.WriteErr(w, http.StatusServiceUnavailable, errors.New("telemetry reporter unavailable"))
 		return
 	}
 	payload, err := h.reporter.BuildPayload(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		httpx.WriteErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, payload)
+	httpx.WriteJSON(w, http.StatusOK, payload)
 }
 
 func (h *TelemetryHandler) HandlePut(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.reporter == nil {
-		writeErr(w, http.StatusServiceUnavailable, errors.New("telemetry reporter unavailable"))
+		httpx.WriteErr(w, http.StatusServiceUnavailable, errors.New("telemetry reporter unavailable"))
 		return
 	}
 	var body struct {
 		Enabled *bool `json:"enabled"`
 	}
-	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
-	if err := dec.Decode(&body); err != nil || body.Enabled == nil {
-		writeErr(w, http.StatusBadRequest, errors.New("enabled boolean is required"))
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.WriteDecodeErr(w, err, "enabled boolean is required")
+		return
+	}
+	if body.Enabled == nil {
+		httpx.WriteErr(w, http.StatusBadRequest, errors.New("enabled boolean is required"))
 		return
 	}
 	if err := h.reporter.SetEnabled(r.Context(), *body.Enabled); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		httpx.WriteErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	st, err := h.reporter.Status(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		httpx.WriteErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, st)
+	httpx.WriteJSON(w, http.StatusOK, st)
 }

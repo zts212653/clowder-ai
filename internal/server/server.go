@@ -4,12 +4,9 @@ import (
 	"context"
 	"embed"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
-	"os/exec"
 	"path/filepath"
-	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,9 +29,13 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/scheduler"
+	"github.com/meow-club/clowder-ai-air/internal/server/commons"
 	"github.com/meow-club/clowder-ai-air/internal/server/diagnostics"
+	"github.com/meow-club/clowder-ai-air/internal/server/queue"
 	"github.com/meow-club/clowder-ai-air/internal/server/speech"
 	"github.com/meow-club/clowder-ai-air/internal/server/terminal"
+	"github.com/meow-club/clowder-ai-air/internal/server/theme"
+	serverwebsearch "github.com/meow-club/clowder-ai-air/internal/server/websearch"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 	"github.com/meow-club/clowder-ai-air/internal/term"
@@ -128,13 +129,6 @@ type serverSuggestState struct {
 	auto   autoGroups
 }
 
-type serverCommonsState struct {
-	mu           sync.Mutex
-	pathOverride string
-	debounce     time.Duration
-	watcher      *commonsWatcher
-}
-
 type serverUpdateState struct {
 	version                  string
 	buildDate                string
@@ -224,11 +218,14 @@ type Server struct {
 	browserState serverBrowserState
 	harnessState serverHarnessState
 	suggestState serverSuggestState
-	commonsState serverCommonsState
 	updateState  serverUpdateState
 	diagnostics  serverDiagnosticsState
 	speechH      *speech.Handler
 	terminalH    *terminal.Handler
+	themeH       *theme.Handler
+	queueH       *queue.Handler
+	webSearchH   *serverwebsearch.Handler
+	commonsH     *commons.Handler
 	lifecycle    serverLifecycle
 	osHooks      serverOSHooks
 }
@@ -313,10 +310,24 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 		s.triggerAsyncHarnessRefresh(true, 12*time.Second)
 	})
 	s.loadBrowserConfig()
-	s.loadWebSearchConfig()
 	s.updateState.cliLoop = newCLIUpdateLoop(s)
 	s.speechH = speech.NewHandler(func() *plugins.Manager { return s.plugins })
 	s.terminalH = terminal.NewHandler(s.terms, s.lifecycle.sseStopCh, isAllowedRequestOrigin)
+	s.themeH = theme.NewHandler(func() *plugins.Manager { return s.plugins }, theme.AccessPolicy{
+		IsLoopback:      isLoopbackRequest,
+		IsAllowedHost:   isAllowedLocalHost,
+		IsAllowedOrigin: isAllowedRequestOrigin,
+	})
+	s.queueH = queue.NewHandler(eng)
+	s.commonsH = commons.NewHandler(eng)
+	s.webSearchH = serverwebsearch.NewHandler(serverwebsearch.Deps{
+		Store:            st,
+		Service:          s.webSearch,
+		BinPath:          s.browserBinPath,
+		LibraryMgr:       s.libMgr,
+		UpsertBuiltinMCP: s.upsertBuiltinMCPAndView,
+	})
+	s.webSearchH.LoadConfig()
 	s.diagnostics.telemetry = diagnostics.NewTelemetryHandler(st, s.serverVersion(), func() bool {
 		return s.currentHostRelayPolicy().DisablePublicRelay
 	})
@@ -370,9 +381,11 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 		eng.SetTopicCreatedObserver(s.registerAuto)
 	}
 	s.registerRoutes()
-	s.ensureCommonsWatcher()
+	s.commonsH.EnsureWatcher()
 	return s
 }
+
+func (s *Server) SetCommonsDataPath(dataPath string) { s.commonsH.SetDataPath(dataPath) }
 
 func (s *Server) onTurnSuccess(agent store.Agent) {
 	s.ClearAgentAuthFailure(agent)
@@ -685,13 +698,7 @@ func (s *Server) Close() error {
 	s.closeMCPRouter()
 	s.PauseFriendsLAN()
 	s.lifecycle.bgWG.Wait()
-	s.commonsState.mu.Lock()
-	cw := s.commonsState.watcher
-	s.commonsState.watcher = nil
-	s.commonsState.mu.Unlock()
-	if cw != nil {
-		_ = cw.Close()
-	}
+	_ = s.commonsH.Close()
 	if s.fsWatcher != nil {
 		return s.fsWatcher.Close()
 	}
@@ -727,68 +734,4 @@ func (s *Server) Handler() http.Handler {
 			base.ServeHTTP(w, resolvedReq)
 		}
 	})
-}
-
-func pickLocalFolderOS(ctx context.Context) (string, error) {
-	switch goruntime.GOOS {
-	case "darwin":
-		cmd := exec.CommandContext(
-			ctx,
-			"osascript",
-			"-e",
-			`POSIX path of (choose folder with prompt "选择本地文件夹")`,
-		)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			msg := strings.TrimSpace(string(out))
-			if strings.Contains(msg, "-128") || strings.Contains(strings.ToLower(msg), "user canceled") {
-				return "", errFolderPickerCanceled
-			}
-			return "", fmt.Errorf("open Finder folder picker: %s", msg)
-		}
-		picked := strings.TrimSpace(string(out))
-		if picked == "" {
-			return "", errFolderPickerCanceled
-		}
-		return filepath.Clean(picked), nil
-
-	case "windows":
-		return pickLocalFolderWindows(ctx)
-
-	case "linux":
-		if path, err := exec.LookPath("zenity"); err == nil {
-			out, err := exec.CommandContext(ctx, path, "--file-selection", "--directory", "--title=选择本地文件夹").Output()
-			if err != nil {
-				var exitErr *exec.ExitError
-				if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-					return "", errFolderPickerCanceled
-				}
-				return "", fmt.Errorf("open zenity folder picker: %w", err)
-			}
-			picked := strings.TrimSpace(string(out))
-			if picked == "" {
-				return "", errFolderPickerCanceled
-			}
-			return filepath.Clean(picked), nil
-		}
-		if path, err := exec.LookPath("kdialog"); err == nil {
-			out, err := exec.CommandContext(ctx, path, "--getexistingdirectory").Output()
-			if err != nil {
-				var exitErr *exec.ExitError
-				if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-					return "", errFolderPickerCanceled
-				}
-				return "", fmt.Errorf("open kdialog folder picker: %w", err)
-			}
-			picked := strings.TrimSpace(string(out))
-			if picked == "" {
-				return "", errFolderPickerCanceled
-			}
-			return filepath.Clean(picked), nil
-		}
-		return "", errFolderPickerUnsupported
-
-	default:
-		return "", errFolderPickerUnsupported
-	}
 }

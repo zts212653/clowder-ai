@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	goruntime "runtime"
 	"strings"
 	"time"
@@ -280,6 +281,70 @@ func pickLocalFilesOS(ctx context.Context) ([]string, error) {
 
 	default:
 		return nil, errLocalPickerUnsupported
+	}
+}
+
+func pickLocalFolderOS(ctx context.Context) (string, error) {
+	switch goruntime.GOOS {
+	case "darwin":
+		cmd := procutil.CommandContext(
+			ctx,
+			"osascript",
+			"-e",
+			`POSIX path of (choose folder with prompt "选择本地文件夹")`,
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			msg := strings.TrimSpace(string(out))
+			if strings.Contains(msg, "-128") || strings.Contains(strings.ToLower(msg), "user canceled") {
+				return "", errFolderPickerCanceled
+			}
+			return "", fmt.Errorf("open Finder folder picker: %s", msg)
+		}
+		picked := strings.TrimSpace(string(out))
+		if picked == "" {
+			return "", errFolderPickerCanceled
+		}
+		return filepath.Clean(picked), nil
+
+	case "windows":
+		return pickLocalFolderWindows(ctx)
+
+	case "linux":
+		if path, err := exec.LookPath("zenity"); err == nil {
+			out, err := procutil.CommandContext(ctx, path, "--file-selection", "--directory", "--title=选择本地文件夹").Output()
+			if err != nil {
+				var exitErr *exec.ExitError
+				if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+					return "", errFolderPickerCanceled
+				}
+				return "", fmt.Errorf("open zenity folder picker: %w", err)
+			}
+			picked := strings.TrimSpace(string(out))
+			if picked == "" {
+				return "", errFolderPickerCanceled
+			}
+			return filepath.Clean(picked), nil
+		}
+		if path, err := exec.LookPath("kdialog"); err == nil {
+			out, err := procutil.CommandContext(ctx, path, "--getexistingdirectory").Output()
+			if err != nil {
+				var exitErr *exec.ExitError
+				if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+					return "", errFolderPickerCanceled
+				}
+				return "", fmt.Errorf("open kdialog folder picker: %w", err)
+			}
+			picked := strings.TrimSpace(string(out))
+			if picked == "" {
+				return "", errFolderPickerCanceled
+			}
+			return filepath.Clean(picked), nil
+		}
+		return "", errFolderPickerUnsupported
+
+	default:
+		return "", errFolderPickerUnsupported
 	}
 }
 

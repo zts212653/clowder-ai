@@ -32,7 +32,7 @@ func TestCommonsEndpointsAndLiveWatcher(t *testing.T) {
 	eng.SetCLIEnv("http://127.0.0.1:0", "clowder", dbPath)
 
 	srv := New(st, eng, reg)
-	srv.commonsState.debounce = 30 * time.Millisecond
+	srv.commonsH.SetDebounce(30 * time.Millisecond)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
@@ -175,7 +175,7 @@ func TestCommonsReadDoesNotTriggerWatcherLoop(t *testing.T) {
 	eng.SetCLIEnv("http://127.0.0.1:0", "clowder", dbPath)
 
 	srv := New(st, eng, reg)
-	srv.commonsState.debounce = 30 * time.Millisecond
+	srv.commonsH.SetDebounce(30 * time.Millisecond)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
@@ -310,7 +310,7 @@ func TestCommonsWatcherImmediateFirstCreateWithoutPriorOverview(t *testing.T) {
 	eng.SetCLIEnv("http://127.0.0.1:0", "clowder", dbPath)
 
 	srv := New(st, eng, reg)
-	srv.commonsState.debounce = 30 * time.Millisecond
+	srv.commonsH.SetDebounce(30 * time.Millisecond)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
@@ -357,7 +357,7 @@ func TestCommonsWatcherLifecycleFromEmptyAndDropToZero(t *testing.T) {
 	eng.SetCLIEnv("http://127.0.0.1:0", "clowder", dbPath)
 
 	srv := New(st, eng, reg)
-	srv.commonsState.debounce = 30 * time.Millisecond
+	srv.commonsH.SetDebounce(30 * time.Millisecond)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
