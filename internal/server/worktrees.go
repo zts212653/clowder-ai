@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -491,6 +492,9 @@ func classifyWorktreeLifecycle(
 	return "merged", true
 }
 
+// Reflog entries that move a ref without creating a commit on it.
+var reRefMove = regexp.MustCompile(`^(reset: |rebase|checkout: |Branch: renamed |(merge|pull)\b.*: Fast-forward$)`)
+
 // neverCommitted tells a worktree that only ever followed other refs from one whose work landed in
 // main; both are ancestors of main. The reflog must reach back to creation, else the answer is no.
 func neverCommitted(ctx context.Context, w parsedWorktree) bool {
@@ -507,9 +511,7 @@ func neverCommitted(ctx context.Context, w parsedWorktree) bool {
 	if w.Detached && first != "" || !w.Detached && !strings.HasPrefix(first, "branch: Created from ") {
 		return false
 	}
-	return !slices.ContainsFunc(moves[:len(moves)-1], func(m string) bool {
-		return !strings.HasPrefix(m, "reset: ") && !strings.HasPrefix(m, "rebase") && !strings.HasPrefix(m, "checkout: ") && !strings.HasSuffix(m, ": Fast-forward")
-	})
+	return !slices.ContainsFunc(moves[:len(moves)-1], func(m string) bool { return !reRefMove.MatchString(m) })
 }
 
 func sortWorktreeEntries(entries []worktreeEntryView) {

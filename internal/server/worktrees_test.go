@@ -367,11 +367,14 @@ func TestWorktreeWithoutCommitsIsNotMerged(t *testing.T) {
 	add("fresh", "-b", "fresh")
 	synced := add("synced", "-b", "synced")
 	add("detached", "--detach")
+	renamed := add("renamed", "-b", "draft")
 	expired := add("expired", "-b", "expired")
 	merged := add("merged", "-b", "merged")
-	mustRunGit(t, merged, "commit", "--allow-empty", "-m", "work")
+	mustRunGit(t, merged, "commit", "--allow-empty", "-m", "merge notes: Fast-forward")
 	mustRunGit(t, repo, "merge", "--ff-only", "merged")
-	mustRunGit(t, synced, "rebase", "main")
+	mustRunGit(t, synced, "merge", "main")
+	mustRunGit(t, renamed, "rebase", "main")
+	mustRunGit(t, renamed, "branch", "-m", "renamed")
 	mustRunGit(t, expired, "reflog", "expire", "--expire=all", "refs/heads/expired")
 
 	views := new(Server).inspectRepos(t.Context(), []store.Project{{ID: "p", Path: repo}}, "tp")
@@ -382,7 +385,7 @@ func TestWorktreeWithoutCommitsIsNotMerged(t *testing.T) {
 		}
 		got[strings.TrimPrefix(w.DirName, "repo-")] = w.Lifecycle
 	}
-	want := map[string]string{"repo": "main", "fresh": "no_commits", "synced": "no_commits", "detached": "no_commits", "expired": "merged", "merged": "merged"}
+	want := map[string]string{"repo": "main", "fresh": "no_commits", "synced": "no_commits", "renamed": "no_commits", "detached": "no_commits", "expired": "merged", "merged": "merged"}
 	if !maps.Equal(got, want) {
 		t.Fatalf("lifecycles = %v, want %v", got, want)
 	}
