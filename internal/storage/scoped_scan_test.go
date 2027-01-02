@@ -240,3 +240,55 @@ func TestScratchAndWorktreeContainerScan(t *testing.T) {
 		t.Fatalf("localScratchCount=%d want=%v", localScratchCount, want)
 	}
 }
+
+func TestOrphanShortAndLegacyTopicCleanup(t *testing.T) {
+	t.Parallel()
+	const legacyUUID = "0303603c-1be7-4a00-b9e7-386dcac07408"
+	const shortID = "0303603c12"
+	for _, cat := range []string{"attachments", "visuals"} {
+		t.Run(cat, func(t *testing.T) {
+			data := filepath.Join(t.TempDir(), "clowder.db")
+			root := data + "." + cat
+			for _, name := range []string{legacyUUID, shortID, "notes", "my-project", "AABBCCDD99"} {
+				p := filepath.Join(root, name, "blob.bin")
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("abc"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			src := Sources{
+				DataPath: data,
+				Orphan:   func(context.Context, string, string) bool { return true },
+			}
+			v := scanRoots(t.Context(), src, []Entry{{Group: "clowder", Category: cat, Path: root}}, 20, nil)
+			cleanable := map[string]Entry{}
+			for _, e := range v.Entries {
+				if e.Orphan && e.CleanKind == "orphan_topic_dir" {
+					cleanable[filepath.Base(e.Path)] = e
+				}
+			}
+			for _, wantID := range []string{legacyUUID, shortID} {
+				e, ok := cleanable[wantID]
+				if !ok || e.Bytes != 3 {
+					t.Fatalf("%s: expected 3-byte cleanable orphan %s, got %+v (all=%+v)", cat, wantID, e, cleanable)
+				}
+				if err := src.clean(t.Context(), e); err != nil {
+					t.Fatalf("%s: clean %s failed: %v", cat, wantID, err)
+				}
+				if _, err := os.Stat(e.Path); !os.IsNotExist(err) {
+					t.Fatalf("%s: orphan %s survived clean", cat, wantID)
+				}
+			}
+			for _, keep := range []string{"notes", "my-project", "AABBCCDD99"} {
+				if _, bad := cleanable[keep]; bad {
+					t.Fatalf("%s: non-topic dir %q wrongly marked cleanable", cat, keep)
+				}
+				if _, err := os.Stat(filepath.Join(root, keep, "blob.bin")); err != nil {
+					t.Fatalf("%s: protected dir %q missing: %v", cat, keep, err)
+				}
+			}
+		})
+	}
+}

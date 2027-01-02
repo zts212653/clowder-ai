@@ -1,10 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -593,5 +597,216 @@ func TestTopicListAndGetReflectCrossTopicDMWorkingOrder(t *testing.T) {
 	}
 	if listAfter.Topics[1].Status != store.TopicIdle || listAfter.Topics[1].CrossTopicDMWorking {
 		t.Fatalf("expected woken topic back to idle after DM completes, got %+v", listAfter.Topics[1])
+	}
+}
+
+func TestTopicShortPrefixHTTPMiddlewareAndConflict(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	srv, st, eng, _ := newTestServer(t)
+	eng.SetCLIEnv("", "", filepath.Join(t.TempDir(), "test.db"))
+	ag, err := st.CreateAgent(ctx, store.Agent{Name: "Claude", Adapter: "mock", Available: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	legacy, err := st.CreateTopic(ctx, store.Topic{ID: "0303603c-1be7-4a00-b9e7-386dcac07408", Title: "旧长话题"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := st.CreateTopic(ctx, store.Topic{ID: "aabbcc1122", Title: "新短话题"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateTopic(ctx, store.Topic{ID: "cafe123401", Title: "冲突一"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateTopic(ctx, store.Topic{ID: "cafe123402", Title: "冲突二"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Unique prefix works across /api/v1/topics/{id}, /api/v1/peers/topics/{id}, title update, and body parentTopicId.
+	var gotTopic struct {
+		Topic store.Topic `json:"topic"`
+	}
+	getJSON(t, h, "/api/v1/topics/0303603c", &gotTopic)
+	if gotTopic.Topic.ID != legacy.ID {
+		t.Fatalf("GET by prefix returned %q, want %q", gotTopic.Topic.ID, legacy.ID)
+	}
+
+	var peekResp struct {
+		TopicID string `json:"topicId"`
+	}
+	getJSON(t, h, "/api/v1/peers/topics/030360", &peekResp)
+	if peekResp.TopicID != legacy.ID {
+		t.Fatalf("peer peek by prefix returned %q, want %q", peekResp.TopicID, legacy.ID)
+	}
+
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/topics/aabbcc/title", strings.NewReader(`{"title":"短前缀改名"}`))
+	putReq.Header.Set("Content-Type", "application/json")
+	putRec := httptest.NewRecorder()
+	h.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT title by prefix failed: %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	parentReq := httptest.NewRequest(http.MethodPut, "/api/v1/topics/aabbcc/parent", strings.NewReader(`{"parentTopicId":"0303603c"}`))
+	parentReq.Header.Set("Content-Type", "application/json")
+	parentRec := httptest.NewRecorder()
+	h.ServeHTTP(parentRec, parentReq)
+	if parentRec.Code != http.StatusOK {
+		t.Fatalf("PUT parent by prefix failed: %d %s", parentRec.Code, parentRec.Body.String())
+	}
+	updatedChild, err := st.GetTopic(ctx, child.ID)
+	if err != nil || updatedChild.Title != "短前缀改名" || updatedChild.SourceTopicID != legacy.ID {
+		t.Fatalf("unexpected updated child: %+v err=%v", updatedChild, err)
+	}
+
+	// 2. Static sibling route under /api/v1/topics/ is unaffected.
+	autoPinRec := httptest.NewRecorder()
+	h.ServeHTTP(autoPinRec, httptest.NewRequest(http.MethodGet, "/api/v1/topics/auto-pin", nil))
+	if autoPinRec.Code != http.StatusOK {
+		t.Fatalf("static /api/v1/topics/auto-pin returned %d", autoPinRec.Code)
+	}
+
+	// 3. Ambiguous prefix returns 409 Conflict with candidate details; too-short/missing prefix returns 404.
+	conflictRec := httptest.NewRecorder()
+	h.ServeHTTP(conflictRec, httptest.NewRequest(http.MethodGet, "/api/v1/topics/cafe1234", nil))
+	if conflictRec.Code != http.StatusConflict {
+		t.Fatalf("ambiguous prefix got %d, want 409 (%s)", conflictRec.Code, conflictRec.Body.String())
+	}
+	var errPayload struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(conflictRec.Body.Bytes(), &errPayload)
+	if !strings.Contains(errPayload.Error, "cafe123401") || !strings.Contains(errPayload.Error, "cafe123402") {
+		t.Fatalf("409 error missing candidates: %q", errPayload.Error)
+	}
+
+	shortRec := httptest.NewRecorder()
+	h.ServeHTTP(shortRec, httptest.NewRequest(http.MethodGet, "/api/v1/topics/03036", nil))
+	if shortRec.Code != http.StatusNotFound {
+		t.Fatalf("too-short prefix got %d, want 404", shortRec.Code)
+	}
+
+	// 4. Query-param and JSON-body topicId entries: works publish/list, approvals list/propose, schedule.create payload, and POST /topics sourceTopicId.
+	localWork := filepath.Join(t.TempDir(), "report.md")
+	if err := os.WriteFile(localWork, []byte("# hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	workBody, _ := json.Marshal(map[string]any{"topicId": "0303603c", "path": localWork, "title": "短前缀交稿"})
+	workReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3030/api/v1/works/from-local", strings.NewReader(string(workBody)))
+	workReq.RemoteAddr = "127.0.0.1:12345"
+	workRec := httptest.NewRecorder()
+	h.ServeHTTP(workRec, workReq)
+	if workRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/works/from-local by prefix got %d %s", workRec.Code, workRec.Body.String())
+	}
+
+	var worksResp struct {
+		Works []store.Work `json:"works"`
+	}
+	getJSON(t, h, "/api/v1/works?topicId=0303603c", &worksResp)
+	if len(worksResp.Works) != 1 || worksResp.Works[0].TopicID != legacy.ID {
+		t.Fatalf("GET /api/v1/works?topicId=prefix got %+v", worksResp.Works)
+	}
+
+	// schedule.create approval with short topic prefix in both top-level topicId and payload.topicId.
+	schedApprReq := fmt.Sprintf(`{"topicId":"0303603c","fromAgentId":%q,"kind":"action","actionType":"schedule.create","payload":{"name":"巡检","cronExpr":"0 9 * * *","prompt":"检查","topicMode":"reuse","topicId":"0303603c"}}`, ag.ID)
+	schedApprRec := httptest.NewRecorder()
+	h.ServeHTTP(schedApprRec, httptest.NewRequest(http.MethodPost, "/api/v1/approvals", strings.NewReader(schedApprReq)))
+	if schedApprRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/approvals schedule.create by prefix got %d %s", schedApprRec.Code, schedApprRec.Body.String())
+	}
+	var createdAppr store.Approval
+	_ = json.Unmarshal(schedApprRec.Body.Bytes(), &createdAppr)
+	if createdAppr.TopicID != legacy.ID || !strings.Contains(createdAppr.PayloadJSON, legacy.ID) {
+		t.Fatalf("expected canonical topic ID persisted in approval & payload, got topicId=%q payload=%s", createdAppr.TopicID, createdAppr.PayloadJSON)
+	}
+
+	var apprListResp struct {
+		Approvals []store.Approval `json:"approvals"`
+	}
+	getJSON(t, h, "/api/v1/approvals?topicId=0303603c", &apprListResp)
+	if len(apprListResp.Approvals) != 1 || apprListResp.Approvals[0].TopicID != legacy.ID {
+		t.Fatalf("GET /api/v1/approvals?topicId=prefix got %+v", apprListResp.Approvals)
+	}
+
+	// POST /api/v1/topics with short sourceTopicId.
+	createRec := httptest.NewRecorder()
+	h.ServeHTTP(createRec, httptest.NewRequest(http.MethodPost, "/api/v1/topics", strings.NewReader(`{"title":"关联子话题","sourceTopicId":"0303603c"}`)))
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/topics sourceTopicId by prefix got %d %s", createRec.Code, createRec.Body.String())
+	}
+	var createdTP store.Topic
+	_ = json.Unmarshal(createRec.Body.Bytes(), &createdTP)
+	if createdTP.SourceTopicID != legacy.ID {
+		t.Fatalf("expected canonical sourceTopicId=%q, got %q", legacy.ID, createdTP.SourceTopicID)
+	}
+
+	// Ambiguous prefix returns 409 Conflict across all newly wired query and body entries.
+	ambigWorkBody, _ := json.Marshal(map[string]any{"topicId": "cafe1234", "path": localWork})
+	for _, tc := range []struct {
+		name   string
+		method string
+		url    string
+		body   string
+	}{
+		{"works list", http.MethodGet, "/api/v1/works?topicId=cafe1234", ""},
+		{"approvals list", http.MethodGet, "/api/v1/approvals?topicId=cafe1234", ""},
+		{"works from-local", http.MethodPost, "/api/v1/works/from-local", string(ambigWorkBody)},
+		{"schedule.create payload", http.MethodPost, "/api/v1/approvals", fmt.Sprintf(`{"topicId":"0303603c","fromAgentId":%q,"kind":"action","actionType":"schedule.create","payload":{"name":"巡检","cronExpr":"0 9 * * *","prompt":"检查","topicMode":"reuse","topicId":"cafe1234"}}`, ag.ID)},
+		{"approval top topicId", http.MethodPost, "/api/v1/approvals", fmt.Sprintf(`{"topicId":"cafe1234","fromAgentId":%q,"kind":"decision","title":"拍板","options":[{"id":"a","label":"A"}]}`, ag.ID)},
+		{"create topic sourceTopicId", http.MethodPost, "/api/v1/topics", `{"title":"冲突","sourceTopicId":"cafe1234"}`},
+	} {
+		req := httptest.NewRequest(tc.method, "http://127.0.0.1:3030"+tc.url, strings.NewReader(tc.body))
+		req.RemoteAddr = "127.0.0.1:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusConflict {
+			t.Errorf("%s ambiguous prefix got %d, want 409 (%s)", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 5. Multipart attachment upload handles short prefixes regardless of whether topicId precedes or trails file.
+	uploadAttachment := func(topicFirst bool, tid string) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		writeTopic := func() { _ = mw.WriteField("topicId", tid) }
+		writeFile := func() {
+			fw, _ := mw.CreateFormFile("file", "note.txt")
+			_, _ = fw.Write([]byte("hello"))
+		}
+		if topicFirst {
+			writeTopic()
+			writeFile()
+		} else {
+			writeFile()
+			writeTopic()
+		}
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3030/api/v1/attachments", &buf)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, topicFirst := range []bool{true, false} {
+		rec := uploadAttachment(topicFirst, "0303603c")
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("POST /api/v1/attachments topicFirst=%v unique prefix got %d %s", topicFirst, rec.Code, rec.Body.String())
+		}
+		var att map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &att)
+		gotURL, _ := att["url"].(string)
+		if !strings.HasPrefix(gotURL, "/api/v1/topics/"+legacy.ID+"/attachments/") {
+			t.Fatalf("POST /api/v1/attachments topicFirst=%v returned url=%q, want prefix /api/v1/topics/%s/attachments/", topicFirst, gotURL, legacy.ID)
+		}
+		ambRec := uploadAttachment(topicFirst, "cafe1234")
+		if ambRec.Code != http.StatusConflict {
+			t.Fatalf("POST /api/v1/attachments topicFirst=%v ambiguous prefix got %d, want 409 (%s)", topicFirst, ambRec.Code, ambRec.Body.String())
+		}
 	}
 }

@@ -313,7 +313,7 @@ func TestScratchSweep(t *testing.T) {
 	if _, err := st.CreateSchedule(ctx, store.Schedule{Name: "guard", CronExpr: "0 9 * * *", Prompt: "check", TopicMode: store.ScheduleTopicReuse, TopicID: scheduled.ID, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	orphan, repo, personal := makeDir(uuid.NewString()), makeDir(uuid.NewString()), makeDir("notes")
+	orphan, orphanShort, repo, personal, customTen := makeDir(uuid.NewString()), makeDir(store.NewTopicID()), makeDir(uuid.NewString()), makeDir("notes"), makeDir("my-project")
 	if err := os.MkdirAll(filepath.Join(repo, "nested", ".git"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -333,10 +333,12 @@ func TestScratchSweep(t *testing.T) {
 		t.Fatal("accepted linked scratch")
 	}
 	eng.CleanupStaleScratch(ctx, 72*time.Hour)
-	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
-		t.Fatal("orphan retained", err)
+	for _, removed := range []string{orphan, orphanShort} {
+		if _, err := os.Stat(removed); !os.IsNotExist(err) {
+			t.Fatalf("orphan retained: %s", removed)
+		}
 	}
-	for _, dir := range []string{repo, personal, link, sentinel, filepath.Join(data+".scratch", idle.ID)} {
+	for _, dir := range []string{repo, personal, customTen, link, sentinel, filepath.Join(data+".scratch", idle.ID)} {
 		if _, err := os.Lstat(dir); err != nil {
 			t.Fatal(err)
 		}

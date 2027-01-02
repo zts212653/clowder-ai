@@ -729,7 +729,9 @@ func (s *Server) Handler() http.Handler {
 			writeErr(w, http.StatusForbidden, errors.New("memory API is local-only"))
 			return
 		}
-		base.ServeHTTP(w, r)
+		if resolvedReq, ok := s.resolveTopicIDInRequestPath(w, r); ok {
+			base.ServeHTTP(w, resolvedReq)
+		}
 	})
 }
 

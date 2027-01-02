@@ -431,9 +431,13 @@ func (s *Server) handleSendPeerDM(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	fromTopicID, ok := s.resolveOptionalTopicID(r.Context(), w, body.FromTopicID)
+	if !ok {
+		return
+	}
 	res, err := s.engine.SendPeerDM(r.Context(), engine.PeerDMInput{
 		TopicID:     topicID,
-		FromTopicID: body.FromTopicID,
+		FromTopicID: fromTopicID,
 		FromAgentID: body.FromAgentID,
 		ToAgentID:   body.ToAgentID,
 		Content:     body.Content,

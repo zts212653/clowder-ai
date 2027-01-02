@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-
-	"github.com/google/uuid"
 )
 
 // CreateImportedTopic atomically creates one imported topic and all of its
@@ -23,7 +21,6 @@ func (s *Store) CreateImportedTopic(ctx context.Context, t Topic, msgs []Message
 		return 0, err
 	}
 	now := s.nowUTC()
-	t.ID = uuid.NewString()
 	t.Title = strings.TrimSpace(t.Title)
 	if t.Title == "" {
 		t.Title = "导入话题"
@@ -46,7 +43,7 @@ func (s *Store) CreateImportedTopic(ctx context.Context, t Topic, msgs []Message
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := insertTopicRowTx(ctx, tx, t, "", now); err != nil {
+	if err := insertTopicWithAutoIDTx(ctx, tx, &t, "", now, true); err != nil {
 		return 0, err
 	}
 	for i, m := range msgs {

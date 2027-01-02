@@ -517,12 +517,12 @@ func (s *Server) handleAttachSticker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	topicID := strings.TrimSpace(body.TopicID)
-	targetDir, status, err := s.resolveAttachmentUploadDir(r.Context(), topicID)
+	resolvedTopicID, targetDir, status, err := s.resolveAttachmentUploadDir(r.Context(), body.TopicID)
 	if err != nil {
 		writeErr(w, status, err)
 		return
 	}
+	topicID := resolvedTopicID
 	src, err := os.Open(stickerFilePath(root, *found))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, errors.New("sticker file missing"))

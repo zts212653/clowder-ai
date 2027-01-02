@@ -726,11 +726,13 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 	if !isExplicitHuman {
 		needApproval, _ = s.authorizeGroupAutoSend(r.Context(), g.ID)
 	}
-	approvalTopicID := strings.TrimSpace(body.TopicID)
+	approvalTopicID, ok := s.resolveOptionalTopicID(r.Context(), w, body.TopicID)
+	if !ok {
+		return
+	}
 	if needApproval && approvalTopicID == "" {
 		approvalTopicID = g.TopicID
 	}
-
 	var stagedFiles []stagedWorkShareFile
 	for _, fp := range body.FilePaths {
 		fp = strings.TrimSpace(fp)
@@ -784,10 +786,10 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	seq, _, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, stagedFiles, aid, groupSendOpts{isExplicitHuman: isExplicitHuman, callerTopicID: strings.TrimSpace(body.TopicID)})
+	seq, _, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, stagedFiles, aid, groupSendOpts{isExplicitHuman: isExplicitHuman, callerTopicID: approvalTopicID})
 	if serr != nil {
 		if errors.Is(serr, errGroupSendApprovalRequired) {
-			s.downgradeGroupSendToApproval(w, r, g, body.Text, stagedFiles, body.TopicID, aid)
+			s.downgradeGroupSendToApproval(w, r, g, body.Text, stagedFiles, approvalTopicID, aid)
 			return
 		}
 		writeErr(w, groupSendHTTPStatus(serr), serr)

@@ -251,6 +251,10 @@ func writeErrOrNotFound(w http.ResponseWriter, fallbackStatus int, err error) {
 // context.Canceled / context.DeadlineExceeded to 499 / 504 (even when
 // fallbackStatus is 4xx), and otherwise writes fallbackStatus via writeErr.
 func writeErrOrNotFoundMsg(w http.ResponseWriter, fallbackStatus int, err error, notFoundMsg string) {
+	if errors.Is(err, store.ErrAmbiguousTopicID) {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		if notFoundMsg != "" {
 			writeErr(w, http.StatusNotFound, errors.New(notFoundMsg))

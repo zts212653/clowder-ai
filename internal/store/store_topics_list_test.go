@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -714,5 +715,109 @@ func TestListTopicsAndGetTopicSocialLastMessagePreview(t *testing.T) {
 	}
 	if got := scaleByID[ids[0]]; got.LastMessagePreview != "msg-0-3" || got.LastMessageSender != "Peer" {
 		t.Fatalf("unexpected persisted preview result: %+v", got)
+	}
+}
+
+func TestShortTopicIDGenerationAndPrefixResolution(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "short-topic-id.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	// 1. Newly created and imported topics default to 10-char lowercase hex IDs.
+	created, err := st.CreateTopic(ctx, Topic{Title: "新短 ID 话题"}, nil)
+	if err != nil {
+		t.Fatalf("create topic: %v", err)
+	}
+	if len(created.ID) != ShortTopicIDLen || !IsGeneratedTopicID(created.ID) {
+		t.Fatalf("expected 10-char generated topic ID, got %q", created.ID)
+	}
+	if _, err := st.CreateImportedTopic(ctx, Topic{Title: "导入话题", ExternalKey: "ext:import-short"}, nil); err != nil {
+		t.Fatalf("create imported topic: %v", err)
+	}
+	imported, err := st.GetTopicByExternalKey(ctx, "ext:import-short")
+	if err != nil || len(imported.ID) != ShortTopicIDLen || !IsGeneratedTopicID(imported.ID) {
+		t.Fatalf("expected imported topic to get short ID, got %+v err=%v", imported, err)
+	}
+
+	// 2. IsGeneratedTopicID accepts both 10-char hex and legacy 36-char lowercase UUIDs, rejecting unsafe/arbitrary names.
+	for _, tc := range []struct {
+		id   string
+		want bool
+	}{
+		{created.ID, true},
+		{"0303603c-1be7-4a00-b9e7-386dcac07408", true},
+		{"0303603C-1BE7-4A00-B9E7-386DCAC07408", false},
+		{"0303603c1", false},
+		{"0303603c123", false},
+		{"0303603c1g", false},
+		{"notes", false},
+		{"my-project", false},
+		{"../outside", false},
+	} {
+		if got := IsGeneratedTopicID(tc.id); got != tc.want {
+			t.Errorf("IsGeneratedTopicID(%q) = %v, want %v", tc.id, got, tc.want)
+		}
+	}
+
+	// 3. Seed legacy UUID, short custom ID, and colliding prefixes to verify ResolveTopicID.
+	legacyUUID := "0303603c-1be7-4a00-b9e7-386dcac07408"
+	for _, seed := range []Topic{
+		{ID: legacyUUID, Title: "老 UUID 话题"},
+		{ID: "t1", Title: "自定义极短 ID"},
+		{ID: "deadbe0101", Title: "碰撞 A"},
+		{ID: "deadbe0202", Title: "碰撞 B"},
+		{ID: "deadbe0303", Title: "碰撞 C"},
+		{ID: "deadbe0404", Title: "碰撞 D"},
+		{ID: "deadbe0505", Title: "碰撞 E"},
+		{ID: "deadbe0606", Title: "碰撞 F"},
+	} {
+		if _, err := st.CreateTopic(ctx, seed, nil); err != nil {
+			t.Fatalf("seed %s: %v", seed.ID, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		ref     string
+		wantID  string
+		wantErr error
+	}{
+		{created.ID, created.ID, nil},
+		{created.ID[:6], created.ID, nil},
+		{strings.ToUpper(created.ID[:7]), created.ID, nil},
+		{legacyUUID, legacyUUID, nil},
+		{"0303603c", legacyUUID, nil},
+		{"030360", legacyUUID, nil},
+		{"t1", "t1", nil},
+		{"03036", "", ErrNotFound},     // < MinTopicIDPrefixLen
+		{"030360%", "", ErrNotFound},   // unsafe wildcard char
+		{"../030360", "", ErrNotFound}, // path traversal
+		{"", "", ErrNotFound},
+		{"deadbe", "", ErrAmbiguousTopicID},
+		{"deadbe01", "deadbe0101", nil},
+	} {
+		got, err := st.ResolveTopicID(ctx, tc.ref)
+		if tc.wantErr != nil {
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("ResolveTopicID(%q): got (%q, %v), want err %v", tc.ref, got, err, tc.wantErr)
+			}
+			continue
+		}
+		if err != nil || got != tc.wantID {
+			t.Errorf("ResolveTopicID(%q): got (%q, %v), want (%q, nil)", tc.ref, got, err, tc.wantID)
+		}
+	}
+
+	// Verify ambiguous error exposes candidates and truncates above 5.
+	_, err = st.ResolveTopicID(ctx, "deadbe")
+	var ambErr *AmbiguousTopicIDError
+	if !errors.As(err, &ambErr) || len(ambErr.Matches) != 5 || !ambErr.Truncated {
+		t.Fatalf("expected truncated AmbiguousTopicIDError with 5 matches, got %#v (%v)", ambErr, err)
+	}
+	if !strings.Contains(ambErr.Error(), "deadbe0101 (碰撞 A)") || !strings.HasSuffix(ambErr.Error(), ", ...") {
+		t.Fatalf("unexpected ambiguous error text: %q", ambErr.Error())
 	}
 }

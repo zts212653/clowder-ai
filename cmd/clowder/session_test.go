@@ -570,3 +570,50 @@ func TestSessionSearchKindsReadTargetsAndAttachments(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionReadClowderShortPrefix(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "clowder.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	for _, seed := range []struct {
+		id, title, body string
+	}{
+		{"0303603c-1be7-4a00-b9e7-386dcac07408", "旧长话题", "legacy-unique-marker"},
+		{"beef123401", "撞前缀一", "body-1"},
+		{"beef123402", "撞前缀二", "body-2"},
+	} {
+		if _, err := st.CreateTopic(ctx, store.Topic{ID: seed.id, Title: seed.title}, nil); err != nil {
+			t.Fatalf("seed topic %s: %v", seed.id, err)
+		}
+		if _, err := st.CreateMessage(ctx, store.Message{
+			TopicID: seed.id, SenderType: store.SenderUser, SenderName: "你", Content: seed.body, Status: store.StatusComplete,
+		}); err != nil {
+			t.Fatalf("seed msg %s: %v", seed.id, err)
+		}
+	}
+	_ = st.Close()
+
+	emptyDirs := runtime.SessionScanDirs{
+		ClaudeDir: filepath.Join(dir, "c"), CodexDir: filepath.Join(dir, "x"),
+		AntigravityDir: filepath.Join(dir, "a"), GeminiDir: filepath.Join(dir, "g"),
+	}
+	t.Setenv("CLOWDER_DATA_PATH", dbPath)
+	t.Setenv("CLOWDER_AGENT_ID", "")
+
+	var out bytes.Buffer
+	if err := runSessionCLIWithDirs([]string{"read", "clowder:0303603c"}, dbPath, emptyDirs, &out); err != nil {
+		t.Fatalf("read by short prefix failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "legacy-unique-marker") {
+		t.Fatalf("expected legacy topic body in output:\n%s", out.String())
+	}
+
+	err = runSessionCLIWithDirs([]string{"read", "clowder:beef1234"}, dbPath, emptyDirs, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "beef123401") || !strings.Contains(err.Error(), "beef123402") {
+		t.Fatalf("expected ambiguity error with candidates, got: %v", err)
+	}
+}

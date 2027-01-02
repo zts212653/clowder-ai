@@ -335,7 +335,10 @@ func (s *Server) handleSendDeviceMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	topicID := strings.TrimSpace(body.TopicID)
+	topicID, ok := s.resolveOptionalTopicID(r.Context(), w, body.TopicID)
+	if !ok {
+		return
+	}
 	agentID := strings.TrimSpace(body.AgentID)
 	isDeviceTopic := false
 	if topicID != "" && s.store != nil {

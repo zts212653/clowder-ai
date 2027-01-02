@@ -665,6 +665,10 @@ func (s *Server) handleCreateIngressSource(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	var ok bool
+	if body.DefaultTopicID, ok = s.resolveOptionalTopicID(r.Context(), w, body.DefaultTopicID); !ok {
+		return
+	}
 	candidate := store.IngressSourceSecret{
 		IngressSource: store.IngressSource{
 			ID: id, Name: body.Name, DefaultProjectID: body.DefaultProjectID, DefaultTopicID: body.DefaultTopicID,
@@ -704,6 +708,13 @@ func (s *Server) handleUpdateIngressSource(w http.ResponseWriter, r *http.Reques
 			writePermissionDenied(w, "新增或修改本机检查脚本仅限本机桌面端操作")
 			return
 		}
+	}
+	if body.DefaultTopicID != nil {
+		resolved, ok := s.resolveOptionalTopicID(r.Context(), w, *body.DefaultTopicID)
+		if !ok {
+			return
+		}
+		body.DefaultTopicID = &resolved
 	}
 	next, updateHMAC, status, err := s.applyIngressSourcePatch(r.Context(), existing, body)
 	if err != nil {

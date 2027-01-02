@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -139,7 +138,7 @@ func (e *Engine) CleanupTopicScratch(ctx context.Context, tp store.Topic) {
 }
 
 func (e *Engine) removeScratch(ctx context.Context, path, id string) {
-	if u, err := uuid.Parse(id); ctx.Err() != nil || err != nil || u.String() != id || !SafeScratchRoot(path) || e.IsTopicBusy(id) {
+	if ctx.Err() != nil || !store.IsGeneratedTopicID(id) || !SafeScratchRoot(path) || e.IsTopicBusy(id) {
 		return
 	}
 	root, err := os.OpenRoot(path)

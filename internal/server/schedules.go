@@ -294,7 +294,11 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	topicID := ""
 	if in.TopicID != nil {
-		topicID = strings.TrimSpace(*in.TopicID)
+		var ok bool
+		topicID, ok = s.resolveOptionalTopicID(r.Context(), w, *in.TopicID)
+		if !ok {
+			return
+		}
 	}
 	if topicMode == store.ScheduleTopicNew {
 		topicID = ""
@@ -410,6 +414,13 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if cur.TopicID != "" {
+		resolved, ok := s.resolveOptionalTopicID(r.Context(), w, cur.TopicID)
+		if !ok {
+			return
+		}
+		cur.TopicID = resolved
 	}
 	if in.AgentIDs != nil {
 		validated, err := s.validateScheduleAgentIDs(r.Context(), *in.AgentIDs)

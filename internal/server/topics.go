@@ -319,6 +319,10 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 		writeTopicValidationErr(w, err)
 		return
 	}
+	var ok bool
+	if body.SourceTopicID, ok = s.resolveOptionalTopicID(r.Context(), w, body.SourceTopicID); !ok {
+		return
+	}
 	sourceTopicID, sourceMessageID, err := s.validateTopicSourceRefs(r.Context(), body.SourceTopicID, body.SourceMessageID)
 	if err != nil {
 		writeTopicValidationErr(w, err)
