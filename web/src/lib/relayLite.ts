@@ -234,7 +234,7 @@ export async function fetchLocalOwnedDevices(): Promise<OwnedNodesSnapshot | nul
   }
 }
 
-function openVaultDBLite(): Promise<IDBDatabase | null> {
+export function openVaultDB(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
@@ -257,7 +257,7 @@ function openVaultDBLite(): Promise<IDBDatabase | null> {
 }
 
 export async function clearStoredVaultIdentityLite(): Promise<void> {
-  const db = await openVaultDBLite();
+  const db = await openVaultDB();
   if (!db) return;
   await new Promise<void>((resolve) => {
     try {
@@ -272,7 +272,7 @@ export async function clearStoredVaultIdentityLite(): Promise<void> {
 }
 
 export async function hasStoredVaultHostsLite(): Promise<boolean> {
-  const db = await openVaultDBLite();
+  const db = await openVaultDB();
   if (!db) return false;
   return new Promise((resolve) => {
     try {

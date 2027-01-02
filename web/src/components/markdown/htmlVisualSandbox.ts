@@ -487,56 +487,29 @@ export const SANDBOX_BASE_STYLE = `@layer clowder-base {
   .ui-mono { font-family: var(--font-mono); }
   .ui-num { font-variant-numeric: tabular-nums; }
 
-  /* Subtle scrollbars, shown while the pointer is inside (same mechanism as tokens.css) */
-  @property --scrollbar-shown {
-    syntax: "<color>";
-    inherits: false;
-    initial-value: transparent;
-  }
-  *:hover { --scrollbar-shown: var(--scrollbar-thumb); }
-  ::-webkit-scrollbar,
-  *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  ::-webkit-scrollbar-track,
-  ::-webkit-scrollbar-corner,
-  *::-webkit-scrollbar-track,
-  *::-webkit-scrollbar-corner {
-    background: transparent;
-  }
-  ::-webkit-scrollbar-button,
-  *::-webkit-scrollbar-button {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-  ::-webkit-scrollbar-thumb,
-  *::-webkit-scrollbar-thumb {
-    --scrollbar-shown: inherit;
-    background-color: var(--scrollbar-shown);
-    background-clip: content-box;
-    border: 2px solid transparent;
-    border-radius: 999px;
-    min-height: 32px;
-    min-width: 32px;
-  }
-  ::-webkit-scrollbar-thumb:hover,
-  *::-webkit-scrollbar-thumb:hover {
-    background-color: var(--scrollbar-thumb-hover);
-    border-width: 1px;
-  }
-  ::-webkit-scrollbar-thumb:active,
-  *::-webkit-scrollbar-thumb:active {
-    background-color: var(--scrollbar-thumb-active);
-    border-width: 1px;
-  }
-  @supports not selector(::-webkit-scrollbar) {
-    * {
-      scrollbar-width: thin;
-      scrollbar-color: transparent transparent;
+  /* Quiet hover-revealed scrollbars on fine-pointer desktop only (preserve native overlay scrollbars on touch). */
+  @property --scrollbar-shown { syntax: "<color>"; inherits: false; initial-value: transparent; }
+  @media (hover: hover) and (pointer: fine) {
+    *:hover { --scrollbar-shown: var(--scrollbar-thumb); }
+    ::-webkit-scrollbar, *::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner,
+    *::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+    ::-webkit-scrollbar-button, *::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+    ::-webkit-scrollbar-thumb, *::-webkit-scrollbar-thumb {
+      --scrollbar-shown: inherit;
+      background-color: var(--scrollbar-shown);
+      background-clip: content-box;
+      border: 2px solid transparent;
+      border-radius: 999px;
+      min-height: 32px;
+      min-width: 32px;
     }
-    *:hover { scrollbar-color: var(--scrollbar-thumb) transparent; }
+    ::-webkit-scrollbar-thumb:hover, *::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover); border-width: 1px; }
+    ::-webkit-scrollbar-thumb:active, *::-webkit-scrollbar-thumb:active { background-color: var(--scrollbar-thumb-active); border-width: 1px; }
+    @supports not selector(::-webkit-scrollbar) {
+      * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+      *:hover { scrollbar-color: var(--scrollbar-thumb) transparent; }
+    }
   }
 }`;
 
