@@ -397,13 +397,16 @@ func (m *Manager) TakeoverDiscoveredSkill(name, sourceAgent, variantID string, t
 		return SkillTakeoverResult{}, errors.New("at least one target agent must be selected")
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	var res SkillTakeoverResult
+	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
+		var tErr error
+		res, tErr = m.takeoverDiscoveredSkillLocked(lib, isFresh, name, sourceAgent, variantID, selected)
+		return tErr
+	})
+	return res, err
+}
 
-	lib, isFresh, err := m.loadLocked()
-	if err != nil {
-		return SkillTakeoverResult{}, err
-	}
+func (m *Manager) takeoverDiscoveredSkillLocked(lib *Library, isFresh bool, name, sourceAgent, variantID string, selected []string) (SkillTakeoverResult, error) {
 	if slices.ContainsFunc(lib.Skills, func(s Skill) bool { return s.Name == name }) {
 		return SkillTakeoverResult{}, fmt.Errorf("skill %q already exists in library; local diff view is read-only", name)
 	}
@@ -507,7 +510,6 @@ func (m *Manager) TakeoverDiscoveredSkill(name, sourceAgent, variantID string, t
 		return res, fmt.Errorf("save library failed (rolled back): %w", err)
 	}
 	m.mergeSkillTakeoverProblems(name, targetGroups, res.Sync.Problems)
-	m.writeSeq++
 	return res, nil
 }
 
@@ -523,15 +525,7 @@ func (m *Manager) mergeSkillTakeoverProblems(name string, groups []*skillDirGrou
 			}
 		}
 	}
-	merged := make([]Problem, 0, len(m.problems)+len(fresh))
-	for _, p := range m.problems {
-		if p.Kind == "skill" && p.Item == name && scope[p.Scope] {
-			continue
-		}
-		merged = append(merged, p)
-	}
-	merged = append(merged, fresh...)
-	m.problems = merged
+	m.mergeScopedProblemsLocked(scope, "skill", name, fresh)
 }
 
 func validateDiscoveredSkillTargets(entries []discoveredSkillEntry, name string, selected []string) ([]*skillDirGroup, error) {

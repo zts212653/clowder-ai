@@ -179,9 +179,7 @@ func (m *Manager) FallbackInstructionsForRuntime(adapterID string) string {
 		return ""
 	}
 	loc := m.resolvedLocale()
-	m.mu.RLock()
-	lib, isFresh, err := m.loadReadOnlyLocked(loc)
-	m.mu.RUnlock()
+	lib, isFresh, err := m.loadReadOnly(loc)
 	if err != nil {
 		return ""
 	}

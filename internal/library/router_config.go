@@ -129,15 +129,6 @@ func (m *Manager) resolvedClowderBin() string {
 	return exe
 }
 
-func (m *Manager) notifyRouterChanged() {
-	m.mu.RLock()
-	cb := m.onRouterChange
-	m.mu.RUnlock()
-	if cb != nil {
-		cb()
-	}
-}
-
 // SetMCPRouter toggles the global MCP Router master switch and re-syncs all installed agents.
 func (m *Manager) SetMCPRouter(enabled bool) (SyncResult, error) {
 	res, err := m.mutateAndSync(syncMCPOnly, func(lib *Library) error {
@@ -242,10 +233,8 @@ type RouterSnapshot struct {
 // RouterSnapshot returns a consistent snapshot of MCP Router state for the runtime handler.
 func (m *Manager) RouterSnapshot() (RouterSnapshot, error) {
 	loc := m.resolvedLocale()
-	m.mu.RLock()
-	lib, _, err := m.loadReadOnlyLocked(loc)
+	lib, _, err := m.loadReadOnly(loc)
 	hostBin := m.hostPath()
-	m.mu.RUnlock()
 	if err != nil {
 		return RouterSnapshot{}, err
 	}

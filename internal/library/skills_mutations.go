@@ -44,42 +44,39 @@ func (m *Manager) ImportSkillsWithReplace(ctx context.Context, source string, ag
 
 	replaceSet := buildReplaceSet(replaceNames)
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	lib, isFresh, err := m.loadLocked()
-	if err != nil {
-		return nil, SyncResult{}, err
-	}
-	existingByName, err := m.checkExistingSkillConflicts(lib, candidates, replaceSet)
-	if err != nil {
-		return nil, SyncResult{}, err
-	}
-	prepared, err := m.prepareImportBatch(candidates)
-	if err != nil {
-		return nil, SyncResult{}, err
-	}
-	if err := commitImportBatch(prepared); err != nil {
-		return nil, SyncResult{}, err
-	}
-	imported := applyImportedSkillsMetadata(lib, prepared, existingByName, cleanedAgents, all)
-	if err := m.persistImportBatchLocked(lib, isFresh, prepared); err != nil {
-		return nil, SyncResult{}, err
-	}
-	for i := range prepared {
-		if prepared[i].oldDir != "" {
-			_ = removeAllForce(prepared[i].oldDir)
+	var (
+		imported []Skill
+		res      SyncResult
+	)
+	err = m.withLockedLibrary(func(lib *Library, isFresh bool) error {
+		existingByName, err := m.checkExistingSkillConflicts(lib, candidates, replaceSet)
+		if err != nil {
+			return err
 		}
-	}
-	importedNames := make([]string, 0, len(imported))
-	for _, sk := range imported {
-		importedNames = append(importedNames, sk.Name)
-	}
-	res := m.syncWithOptions(lib, m.targets(), syncSkillsScope(importedNames...))
-	if err := m.saveLocked(lib); err != nil {
-		return imported, res, err
-	}
-	return imported, res, nil
+		prepared, err := m.prepareImportBatch(candidates)
+		if err != nil {
+			return err
+		}
+		if err := commitImportBatch(prepared); err != nil {
+			return err
+		}
+		imported = applyImportedSkillsMetadata(lib, prepared, existingByName, cleanedAgents, all)
+		if err := m.persistImportBatchLocked(lib, isFresh, prepared); err != nil {
+			return err
+		}
+		for i := range prepared {
+			if prepared[i].oldDir != "" {
+				_ = removeAllForce(prepared[i].oldDir)
+			}
+		}
+		importedNames := make([]string, 0, len(imported))
+		for _, sk := range imported {
+			importedNames = append(importedNames, sk.Name)
+		}
+		res = m.syncWithOptions(lib, m.targets(), syncSkillsScope(importedNames...))
+		return m.saveLocked(lib)
+	})
+	return imported, res, err
 }
 
 func buildReplaceSet(replaceNames []string) map[string]bool {
@@ -299,56 +296,52 @@ func (m *Manager) TakeoverSkill(name string, agents []string) ([]SkillBackup, Sy
 		return nil, SyncResult{}, errors.New("at least one agent is required")
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	lib, isFresh, err := m.loadLocked()
-	if err != nil {
-		return nil, SyncResult{}, err
-	}
-	sk := findSkillByName(lib, name)
-	if sk == nil {
-		return nil, SyncResult{}, fmt.Errorf("skill %q not found", name)
-	}
-	src := m.skillPath(name)
-	if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
-		return nil, SyncResult{}, fmt.Errorf("skill %q folder missing from library", name)
-	}
-
-	targets := m.targets()
-	selected, err := resolveTakeoverGroups(targets, sk, name, reqAgents)
-	if err != nil {
-		return nil, SyncResult{}, err
-	}
-
-	copyMode := lib.SkillMode == "copy"
-	backupRoot := m.backupRootDir()
-	defer m.beginRoundHashes()()
-	var backups []SkillBackup
-	takeoverProblems := map[string]Problem{}
-	for _, g := range selected {
-		backup, prob := m.takeoverSkillGroup(g, name, src, backupRoot, copyMode)
-		if prob != nil {
-			takeoverProblems[g.primary.ID+"\x00"+name] = *prob
-			continue
+	var (
+		backups []SkillBackup
+		res     SyncResult
+	)
+	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
+		sk := findSkillByName(lib, name)
+		if sk == nil {
+			return fmt.Errorf("skill %q not found", name)
 		}
-		if backup != nil {
-			backups = append(backups, *backup)
+		src := m.skillPath(name)
+		if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
+			return fmt.Errorf("skill %q folder missing from library", name)
 		}
-	}
 
-	if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
-		return backups, SyncResult{}, err
-	}
-	res := m.syncWithOptions(lib, targets, syncGlobalSkills(name))
-	if len(takeoverProblems) > 0 {
-		res.Problems = mergeTakeoverProblems(res.Problems, takeoverProblems)
-		m.problems = res.Problems
-	}
-	if err := m.saveLocked(lib); err != nil {
-		return backups, res, err
-	}
-	return backups, res, nil
+		targets := m.targets()
+		selected, err := resolveTakeoverGroups(targets, sk, name, reqAgents)
+		if err != nil {
+			return err
+		}
+
+		copyMode := lib.SkillMode == "copy"
+		backupRoot := m.backupRootDir()
+		defer m.beginRoundHashes()()
+		takeoverProblems := map[string]Problem{}
+		for _, g := range selected {
+			backup, prob := m.takeoverSkillGroup(g, name, src, backupRoot, copyMode)
+			if prob != nil {
+				takeoverProblems[g.primary.ID+"\x00"+name] = *prob
+				continue
+			}
+			if backup != nil {
+				backups = append(backups, *backup)
+			}
+		}
+
+		if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
+			return err
+		}
+		res = m.syncWithOptions(lib, targets, syncGlobalSkills(name))
+		if len(takeoverProblems) > 0 {
+			res.Problems = mergeTakeoverProblems(res.Problems, takeoverProblems)
+			m.setProblemsLocked(res.Problems)
+		}
+		return m.saveLocked(lib)
+	})
+	return backups, res, err
 }
 
 func findSkillByName(lib *Library, name string) *Skill {

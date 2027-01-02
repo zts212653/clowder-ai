@@ -26,85 +26,82 @@ type builtinSkillSpec struct {
 
 // SyncBuiltinSkills seeds each bundled skill once and refreshes only owned copies.
 func (m *Manager) SyncBuiltinSkills() (res SyncResult, err error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	specs := m.builtinSkills
-	if specs == nil {
-		src, err := fs.Sub(clowder.EmbeddedBuiltinSkills, ".agents/skills/rsi-evolution")
-		if err != nil {
-			return SyncResult{}, err
+	err = m.withLockedLibrary(func(lib *Library, fresh bool) (lockErr error) {
+		specs := m.builtinSkills
+		if specs == nil {
+			src, sErr := fs.Sub(clowder.EmbeddedBuiltinSkills, ".agents/skills/rsi-evolution")
+			if sErr != nil {
+				return sErr
+			}
+			specs = []builtinSkillSpec{{"rsi-evolution", src}}
 		}
-		specs = []builtinSkillSpec{{"rsi-evolution", src}}
-	}
-	lib, fresh, err := m.loadLocked()
-	if err != nil {
-		return SyncResult{}, err
-	}
-	seeded := len(lib.SeededBuiltinSkills)
-	var changed, created []string
-	defer func() {
-		for _, dir := range created {
-			err = errors.Join(err, removeAllForce(dir))
-		}
-	}()
-	for _, spec := range specs {
-		name, src := spec.name, spec.src
-		dst, source := m.skillPath(name), "builtin:"+name
-		sk := findSkillByName(lib, name)
-		first := !slices.Contains(lib.SeededBuiltinSkills, name)
-		if first {
-			lib.SeededBuiltinSkills = append(lib.SeededBuiltinSkills, name)
-			if sk != nil {
+		seeded := len(lib.SeededBuiltinSkills)
+		var changed, created []string
+		defer func() {
+			for _, dir := range created {
+				lockErr = errors.Join(lockErr, removeAllForce(dir))
+			}
+		}()
+		for _, spec := range specs {
+			name, src := spec.name, spec.src
+			dst, source := m.skillPath(name), "builtin:"+name
+			sk := findSkillByName(lib, name)
+			first := !slices.Contains(lib.SeededBuiltinSkills, name)
+			if first {
+				lib.SeededBuiltinSkills = append(lib.SeededBuiltinSkills, name)
+				if sk != nil {
+					continue
+				}
+				if _, sErr := os.Lstat(dst); sErr == nil {
+					continue
+				} else if !os.IsNotExist(sErr) {
+					return sErr
+				}
+				lib.Skills = append(lib.Skills, Skill{Name: name, Source: source, AllAgents: true, Agents: []string{}})
+				sk = &lib.Skills[len(lib.Skills)-1]
+			} else if sk == nil || sk.Source != source || sk.PluginID != "" {
+				continue // Deleted or taken over by the user or a plugin.
+			}
+			b, rErr := fs.ReadFile(src, "SKILL.md")
+			if rErr != nil {
+				return rErr
+			}
+			_, desc, _ := parseSkillMeta(b)
+			same, mErr := skillDirsMatch(src, dst)
+			if mErr != nil {
+				return mErr
+			}
+			if same && sk.Description == desc {
 				continue
 			}
-			if _, err := os.Lstat(dst); err == nil {
-				continue
-			} else if !os.IsNotExist(err) {
-				return SyncResult{}, err
+			if rErr := m.replaceSkillDirWith(dst, name, func(stage string) error { return os.CopyFS(stage, src) }); rErr != nil {
+				return rErr
 			}
-			lib.Skills = append(lib.Skills, Skill{Name: name, Source: source, AllAgents: true, Agents: []string{}})
-			sk = &lib.Skills[len(lib.Skills)-1]
-		} else if sk == nil || sk.Source != source || sk.PluginID != "" {
-			continue // Deleted or taken over by the user or a plugin.
+			if first {
+				created = append(created, dst)
+			}
+			sk.Description, sk.UpdatedAt = desc, time.Now().UTC().Format(time.RFC3339)
+			changed = append(changed, name)
 		}
-		b, err := fs.ReadFile(src, "SKILL.md")
-		if err != nil {
-			return SyncResult{}, err
+		if len(changed) == 0 && len(lib.SeededBuiltinSkills) == seeded {
+			return nil
 		}
-		_, desc, _ := parseSkillMeta(b)
-		same, err := skillDirsMatch(src, dst)
-		if err != nil {
-			return SyncResult{}, err
+		if mErr := m.materializeFreshBuiltinsLocked(lib, fresh); mErr != nil {
+			return mErr
 		}
-		if same && sk.Description == desc {
-			continue
+		if len(lib.SeededBuiltinSkills) != seeded {
+			if sErr := m.saveLocked(lib); sErr != nil {
+				return sErr
+			}
+			created = nil // Ownership is durable before any CLI receives the skill.
 		}
-		if err := m.replaceSkillDirWith(dst, name, func(stage string) error { return os.CopyFS(stage, src) }); err != nil {
-			return SyncResult{}, err
+		if len(changed) == 0 {
+			return nil
 		}
-		if first {
-			created = append(created, dst)
-		}
-		sk.Description, sk.UpdatedAt = desc, time.Now().UTC().Format(time.RFC3339)
-		changed = append(changed, name)
-	}
-	if len(changed) == 0 && len(lib.SeededBuiltinSkills) == seeded {
-		return res, nil
-	}
-	if err := m.materializeFreshBuiltinsLocked(lib, fresh); err != nil {
-		return res, err
-	}
-	if len(lib.SeededBuiltinSkills) != seeded {
-		if err := m.saveLocked(lib); err != nil {
-			return res, err
-		}
-		created = nil // Ownership is durable before any CLI receives the skill.
-	}
-	if len(changed) == 0 {
-		return res, nil
-	}
-	res = m.syncWithOptions(lib, m.targets(), syncOptions{skipInstr: true, skipMCP: true, skillNames: changed, refresh: true})
-	return res, m.saveLocked(lib)
+		res = m.syncWithOptions(lib, m.targets(), syncOptions{skipInstr: true, skipMCP: true, skillNames: changed, refresh: true})
+		return m.saveLocked(lib)
+	})
+	return res, err
 }
 
 // PluginBundledSkill describes a skill directory provided by an active plugin.
@@ -144,38 +141,39 @@ func (m *Manager) SyncPluginResources(desired PluginBundledResources) (SyncResul
 	desiredSkills := indexValidPluginSkills(desired.Skills)
 	desiredMCP := indexValidPluginMCP(desired.MCPServers)
 
-	m.mu.Lock()
-	lib, isFresh, err := m.loadLocked()
+	var (
+		res        SyncResult
+		mcpChanged bool
+		noChange   bool
+	)
+	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
+		changedSkills, err := m.reconcilePluginSkillsLocked(lib, desiredSkills)
+		if err != nil {
+			return err
+		}
+		mcpChanged = reconcilePluginMCPLocked(lib, desiredMCP)
+		if len(changedSkills) == 0 && !mcpChanged {
+			noChange = true
+			return nil
+		}
+		if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
+			return err
+		}
+		res = m.syncWithOptions(lib, m.targets(), syncOptions{
+			skipInstr:  true,
+			skipMCP:    !mcpChanged,
+			skipSkills: len(changedSkills) == 0,
+			skillNames: changedSkills,
+		})
+		return m.saveLocked(lib)
+	})
 	if err != nil {
-		m.mu.Unlock()
-		return SyncResult{}, err
+		return res, err
 	}
-	changedSkills, err := m.reconcilePluginSkillsLocked(lib, desiredSkills)
-	if err != nil {
-		m.mu.Unlock()
-		return SyncResult{}, err
-	}
-	mcpChanged := reconcilePluginMCPLocked(lib, desiredMCP)
-	if len(changedSkills) == 0 && !mcpChanged {
-		m.mu.Unlock()
+	if noChange {
 		_, backfillRes, backfillErr := m.SyncIfMissingForAllAgents()
 		return backfillRes, backfillErr
 	}
-	if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
-		m.mu.Unlock()
-		return SyncResult{}, err
-	}
-	res := m.syncWithOptions(lib, m.targets(), syncOptions{
-		skipInstr:  true,
-		skipMCP:    !mcpChanged,
-		skipSkills: len(changedSkills) == 0,
-		skillNames: changedSkills,
-	})
-	if err := m.saveLocked(lib); err != nil {
-		m.mu.Unlock()
-		return res, err
-	}
-	m.mu.Unlock()
 	if mcpChanged {
 		m.notifyRouterChanged()
 	}
