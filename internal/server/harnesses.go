@@ -6,8 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	goruntime "runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,30 +17,6 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
-
-func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	adapters := s.runners.Adapters()
-	sort.Strings(adapters)
-	resp := map[string]any{
-		"status":   "ok",
-		"adapters": adapters,
-		"os":       goruntime.GOOS,
-	}
-	if ver := s.serverVersion(); ver != "" {
-		resp["version"] = ver
-	}
-	policy := s.currentHostRelayPolicy()
-	if s.remoteState.relay != nil {
-		policy = s.remoteState.relay.Policy()
-	}
-	if policy.DisableRemoteDevices {
-		resp["remoteDevicesDisabled"] = true
-	}
-	if policy.DisablePublicRelay {
-		resp["publicRelayDisabled"] = true
-	}
-	writeJSON(w, http.StatusOK, resp)
-}
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -165,33 +140,22 @@ func (s *Server) startHarnessProbe(refresh bool) ([]runtime.DetectedHarness, cha
 	s.harnessState.mu.Unlock()
 
 	// Acquire lifecycle.mu outside harnessState.mu to avoid lock nesting.
-	s.lifecycle.mu.Lock()
-	if s.lifecycle.closed {
-		s.lifecycle.mu.Unlock()
-		return nil, nil, context.Canceled
-	}
-	baseCtx := s.lifecycle.ctx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	if err := baseCtx.Err(); err != nil {
-		s.lifecycle.mu.Unlock()
+	baseCtx, doneBg, err := s.acquireBackground(false)
+	if err != nil {
 		return nil, nil, err
 	}
-	s.lifecycle.bgWG.Add(1)
-	s.lifecycle.mu.Unlock()
 
 	s.harnessState.mu.Lock()
 	if !refresh && len(s.harnessState.cache) > 0 {
 		cached := s.harnessState.cache
 		s.harnessState.mu.Unlock()
-		s.lifecycle.bgWG.Done()
+		doneBg()
 		return cached, nil, nil
 	}
 	if ch := s.harnessState.inFlight; ch != nil {
 		cached := s.harnessState.cache
 		s.harnessState.mu.Unlock()
-		s.lifecycle.bgWG.Done()
+		doneBg()
 		return cached, ch, nil
 	}
 	ch := make(chan struct{})
@@ -200,8 +164,47 @@ func (s *Server) startHarnessProbe(refresh bool) ([]runtime.DetectedHarness, cha
 	s.harnessState.inFlight = ch
 	s.harnessState.mu.Unlock()
 
-	go s.runHarnessProbe(baseCtx, ch, gen, refresh, baseCache)
+	go s.runHarnessProbe(baseCtx, doneBg, ch, gen, refresh, baseCache)
 	return baseCache, ch, nil
+}
+
+func (s *Server) cachedHarnesses() []runtime.DetectedHarness {
+	s.harnessState.mu.Lock()
+	cached := s.harnessState.cache
+	s.harnessState.mu.Unlock()
+	return cached
+}
+
+func (s *Server) waitCachedHarnesses(ctx context.Context, timeout time.Duration) []runtime.DetectedHarness {
+	s.harnessState.mu.Lock()
+	cached, ch := s.harnessState.cache, s.harnessState.inFlight
+	s.harnessState.mu.Unlock()
+	if len(cached) == 0 && ch != nil {
+		timer := time.NewTimer(timeout)
+		select {
+		case <-ch:
+			cached = s.cachedHarnesses()
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+	return cached
+}
+
+func (s *Server) clearLoggedOutHarnessCache(adapter string) bool {
+	s.harnessState.mu.Lock()
+	defer s.harnessState.mu.Unlock()
+	for i, h := range s.harnessState.cache {
+		if h.AuthStatus == runtime.AuthStateLoggedOut && strings.EqualFold(h.ID, adapter) {
+			// Readers may still hold the previous snapshot.
+			cache := slices.Clone(s.harnessState.cache)
+			cache[i].AuthStatus, cache[i].AuthDetail, cache[i].AuthAccount = runtime.AuthStateUnknown, "", ""
+			s.harnessState.cache = cache
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) getHarnesses(ctx context.Context, refresh bool) ([]runtime.DetectedHarness, error) {
@@ -221,12 +224,10 @@ func (s *Server) getHarnesses(ctx context.Context, refresh bool) ([]runtime.Dete
 		}
 		select {
 		case <-ch:
-			if s.lifecycle.ctx != nil && s.lifecycle.ctx.Err() != nil {
-				return nil, s.lifecycle.ctx.Err()
+			if err := s.lifecycleCtxErr(); err != nil {
+				return nil, err
 			}
-			s.harnessState.mu.Lock()
-			cached = s.harnessState.cache
-			s.harnessState.mu.Unlock()
+			cached = s.cachedHarnesses()
 			if len(cached) > 0 {
 				return cached, nil
 			}
@@ -237,8 +238,8 @@ func (s *Server) getHarnesses(ctx context.Context, refresh bool) ([]runtime.Dete
 	}
 }
 
-func (s *Server) runHarnessProbe(baseCtx context.Context, ch chan struct{}, gen uint64, refresh bool, baseCache []runtime.DetectedHarness) {
-	defer s.lifecycle.bgWG.Done()
+func (s *Server) runHarnessProbe(baseCtx context.Context, doneBg func(), ch chan struct{}, gen uint64, refresh bool, baseCache []runtime.DetectedHarness) {
+	defer doneBg()
 	closed := false
 	closeDone := func() {
 		if !closed {

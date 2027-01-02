@@ -125,22 +125,7 @@ func (s *Server) ensureDefaultRelayProbe() {
 		}
 	}
 
-	s.lifecycle.mu.Lock()
-	ctx := s.lifecycle.ctx
-	if s.lifecycle.closed || ctx == nil || ctx.Err() != nil {
-		s.lifecycle.mu.Unlock()
-		s.remoteState.relayProbeMu.Lock()
-		if s.remoteState.relayProbeGen == gen {
-			s.remoteState.relayProbeInFlight = false
-		}
-		s.remoteState.relayProbeMu.Unlock()
-		return
-	}
-	s.lifecycle.bgWG.Add(1)
-	s.lifecycle.mu.Unlock()
-
-	go func() {
-		defer s.lifecycle.bgWG.Done()
+	if !s.goBackground(true, func(ctx context.Context) {
 		ok := probeFn(ctx, normURL)
 		if ctx.Err() != nil {
 			return
@@ -160,7 +145,13 @@ func (s *Server) ensureDefaultRelayProbe() {
 		if ok {
 			s.syncHostRelayPolicy()
 		}
-	}()
+	}) {
+		s.remoteState.relayProbeMu.Lock()
+		if s.remoteState.relayProbeGen == gen {
+			s.remoteState.relayProbeInFlight = false
+		}
+		s.remoteState.relayProbeMu.Unlock()
+	}
 }
 
 func (s *Server) syncHostRelayPolicy() {

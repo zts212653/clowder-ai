@@ -108,16 +108,7 @@ func (s *Server) warmPluginDiscovery(delay time.Duration) {
 	if pm == nil {
 		return
 	}
-	s.lifecycle.mu.Lock()
-	ctx := s.lifecycle.ctx
-	if s.lifecycle.closed || ctx == nil || ctx.Err() != nil {
-		s.lifecycle.mu.Unlock()
-		return
-	}
-	s.lifecycle.bgWG.Add(1)
-	s.lifecycle.mu.Unlock()
-	go func() {
-		defer s.lifecycle.bgWG.Done()
+	s.goBackground(true, func(ctx context.Context) {
 		if delay > 0 {
 			timer := time.NewTimer(delay)
 			defer timer.Stop()
@@ -128,7 +119,7 @@ func (s *Server) warmPluginDiscovery(delay time.Duration) {
 			}
 		}
 		pm.WarmDiscoverCache(ctx)
-	}()
+	})
 }
 
 func (s *Server) attachPluginLibrarySyncer() {

@@ -296,12 +296,8 @@ func (e *Engine) collectLiveWorktreeSignals(
 	ensureAgentMap func() (map[string]store.Agent, error),
 	signalsByKey map[worktreeSigKey]*WorktreeAgentSignal,
 ) error {
-	e.mu.Lock()
 	var liveSlots []rawLiveWorktreeSlot
-	for k, s := range e.slots {
-		if !s.busy {
-			continue
-		}
+	e.forEachBusySlot(func(k slotKey, s *agentSlot) {
 		var pathsCopy []string
 		if len(s.recentPaths) > 0 {
 			pathsCopy = append([]string(nil), s.recentPaths...)
@@ -313,8 +309,7 @@ func (e *Engine) collectLiveWorktreeSignals(
 			paths:     pathsCopy,
 			startedAt: s.startedAt,
 		})
-	}
-	e.mu.Unlock()
+	})
 	if len(liveSlots) == 0 {
 		return nil
 	}

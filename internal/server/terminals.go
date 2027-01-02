@@ -168,7 +168,7 @@ func (s *Server) streamTerminalSession(parentCtx context.Context, conn termStrea
 	go func() {
 		defer wg.Done()
 		defer cancel()
-		pumpTerminalOutput(ctx, conn, sess, sub, s.lifecycle.sseStopCh)
+		pumpTerminalOutput(ctx, conn, sess, sub, s.sseStopChan())
 	}()
 
 	pumpTerminalInput(ctx, conn, sess)

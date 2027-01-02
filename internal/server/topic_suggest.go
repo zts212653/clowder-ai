@@ -341,9 +341,7 @@ func (s *Server) groupEffort(a store.Agent) string {
 	if !slices.Contains([]string{"medium", "high", "xhigh", "max", "ultra"}, a.ReasoningEffort) {
 		return a.ReasoningEffort
 	}
-	s.harnessState.mu.Lock()
-	cached := s.harnessState.cache
-	s.harnessState.mu.Unlock()
+	cached := s.cachedHarnesses()
 	if _, res, ok := runtime.ResolveEffectiveModel(cached, a.Adapter, a.Model); ok && res.Option != nil && res.Option.EffortLevels != nil {
 		for _, e := range []string{"low", "minimal"} {
 			if slices.Contains(res.Option.EffortLevels, e) {
@@ -358,14 +356,14 @@ func (s *Server) startSuggestion(w http.ResponseWriter, r *http.Request, o group
 	id := r.PathValue("id")
 	a.ReasoningEffort = s.groupEffort(a)
 
-	t, initial, ctx, cancel, status, err := s.initSuggestionTask(id, o, a, items, names, other, lo, hi)
+	t, initial, ctx, cancel, doneBg, status, err := s.initSuggestionTask(id, o, a, items, names, other, lo, hi)
 	if err != nil {
 		writeErr(w, status, err)
 		return
 	}
 	writeJSON(w, 202, initial)
 	go func() {
-		defer s.lifecycle.bgWG.Done()
+		defer doneBg()
 		defer cancel()
 		s.executeSuggestionBatches(ctx, id, t, initial, a, env)
 	}()
@@ -379,11 +377,11 @@ func (s *Server) initSuggestionTask(
 	names []string,
 	other string,
 	lo, hi int,
-) (*suggestTask, suggestResult, context.Context, context.CancelFunc, int, error) {
+) (*suggestTask, suggestResult, context.Context, context.CancelFunc, func(), int, error) {
 	s.suggestState.mu.Lock()
 	defer s.suggestState.mu.Unlock()
 	if s.suggestState.closed {
-		return nil, suggestResult{}, nil, nil, 503, errors.New("server closing")
+		return nil, suggestResult{}, nil, nil, nil, 503, errors.New("server closing")
 	}
 	if s.suggestState.tasks == nil {
 		s.suggestState.tasks = make(map[string]*suggestTask)
@@ -396,13 +394,17 @@ func (s *Server) initSuggestionTask(
 	t.Rows = []store.Assignment{}
 	if o.Resume {
 		if old == nil || old.Status != "partial_error" {
-			return nil, suggestResult{}, nil, nil, 409, errors.New("no partial suggestion")
+			return nil, suggestResult{}, nil, nil, nil, 409, errors.New("no partial suggestion")
 		}
 		*t = *old
 		t.Message = ""
 		t.Detail = ""
 		t.Code = ""
 		t.ETA = nil
+	}
+	_, doneBg, bgErr := s.acquireBackground(false)
+	if bgErr != nil {
+		return nil, suggestResult{}, nil, nil, nil, 503, errors.New("server closing")
 	}
 	if old != nil {
 		old.cancel()
@@ -417,10 +419,9 @@ func (s *Server) initSuggestionTask(
 	ctx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
 	s.suggestState.tasks[id] = t
-	s.lifecycle.bgWG.Add(1)
 	initial := t.suggestResult
 	s.publishSuggestion(t.suggestProgress)
-	return t, initial, ctx, cancel, 0, nil
+	return t, initial, ctx, cancel, doneBg, 0, nil
 }
 
 func (s *Server) executeSuggestionBatches(ctx context.Context, id string, t *suggestTask, v suggestResult, a store.Agent, env map[string]string) suggestResult {

@@ -264,7 +264,7 @@ func (s *Server) triggerWebhookNotify() {
 }
 
 func (s *Server) enqueueWebhookSync(reconcileRoutes, forceFetch bool) {
-	if s.lifecycle.draining.Load() || s.remoteState.relay == nil {
+	if s.isDraining() || s.remoteState.relay == nil {
 		return
 	}
 	s.remoteState.webhookSyncMu.Lock()
@@ -283,25 +283,16 @@ func (s *Server) enqueueWebhookSync(reconcileRoutes, forceFetch bool) {
 	s.remoteState.webhookDirty = false
 	s.remoteState.webhookSyncMu.Unlock()
 
-	s.lifecycle.mu.Lock()
-	ctx := s.lifecycle.ctx
-	if s.lifecycle.closed || ctx == nil || ctx.Err() != nil {
-		s.lifecycle.mu.Unlock()
+	if !s.goBackground(true, func(ctx context.Context) {
+		s.runWebhookSyncLoop(ctx)
+	}) {
 		s.remoteState.webhookSyncMu.Lock()
 		s.remoteState.webhookSyncing = false
 		s.remoteState.webhookDirty = false
 		s.remoteState.webhookReconcile = false
 		s.remoteState.webhookForceFetch = false
 		s.remoteState.webhookSyncMu.Unlock()
-		return
 	}
-	s.lifecycle.bgWG.Add(1)
-	s.lifecycle.mu.Unlock()
-
-	go func() {
-		defer s.lifecycle.bgWG.Done()
-		s.runWebhookSyncLoop(ctx)
-	}()
 }
 
 func (s *Server) runWebhookSyncLoop(ctx context.Context) {
@@ -313,7 +304,7 @@ func (s *Server) runWebhookSyncLoop(ctx context.Context) {
 		s.remoteState.webhookForceFetch = false
 		s.remoteState.webhookSyncMu.Unlock()
 
-		if ctx.Err() == nil && !s.lifecycle.draining.Load() {
+		if ctx.Err() == nil && !s.isDraining() {
 			if doReconcile {
 				s.reconcileAllWebhookRoutes(ctx)
 			}
@@ -321,7 +312,7 @@ func (s *Server) runWebhookSyncLoop(ctx context.Context) {
 		}
 
 		s.remoteState.webhookSyncMu.Lock()
-		if !s.remoteState.webhookDirty || ctx.Err() != nil || s.lifecycle.draining.Load() {
+		if !s.remoteState.webhookDirty || ctx.Err() != nil || s.isDraining() {
 			s.remoteState.webhookSyncing = false
 			s.remoteState.webhookDirty = false
 			s.remoteState.webhookSyncMu.Unlock()
@@ -453,7 +444,7 @@ func (s *Server) syncRelayWebhooks(parentCtx context.Context, forceFetch bool) {
 	var ackDrops []relay.WebhookDroppedAck
 
 	for _, rb := range batches {
-		if parentCtx.Err() != nil || s.lifecycle.draining.Load() {
+		if parentCtx.Err() != nil || s.isDraining() {
 			break
 		}
 		// Resolve current source state under webhookRouteMu (never held across batch ingest

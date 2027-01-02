@@ -567,14 +567,12 @@ func (e *Engine) HydrateStreamingMessages(topicID string, msgs []store.Message) 
 // FlushActiveStreams triggers an immediate SQLite progress flush on all currently
 // active local stream segments and buffers (called before hot handover or planned restart).
 func (e *Engine) FlushActiveStreams() {
-	e.mu.Lock()
-	segs := make([]*runSegment, 0, len(e.slots))
-	for _, s := range e.slots {
-		if s != nil && s.busy && s.activeSeg != nil {
+	var segs []*runSegment
+	e.forEachBusySlot(func(_ slotKey, s *agentSlot) {
+		if s.activeSeg != nil {
 			segs = append(segs, s.activeSeg)
 		}
-	}
-	e.mu.Unlock()
+	})
 	for _, seg := range segs {
 		seg.flush()
 	}

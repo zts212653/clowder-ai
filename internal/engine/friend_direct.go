@@ -266,11 +266,9 @@ func (e *Engine) MarkPeerReplySentOutOfBand(topicID, agentID string) {
 	if tid == "" || aid == "" {
 		return
 	}
-	e.mu.Lock()
-	if s := e.slots[slotKey{topicID: tid, agentID: aid}]; s != nil && s.busy {
+	e.withBusySlot(tid, aid, func(s *agentSlot) {
 		s.peerRepliedOutOfBand = true
-	}
-	e.mu.Unlock()
+	})
 }
 
 // friendDirectOutboundReplyTo derives a privacy-safe replyTo label when syncing a local cat's

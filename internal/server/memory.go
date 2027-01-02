@@ -27,7 +27,7 @@ func (s *Server) SetMemoryDir(dir string) {
 	dir = strings.TrimSpace(dir)
 	s.memoryState.mu.Lock()
 	defer s.memoryState.mu.Unlock()
-	if s.lifecycle.draining.Load() || s.memoryState.paused {
+	if s.isDraining() || s.memoryState.paused {
 		return
 	}
 	s.memoryState.dir = dir
@@ -39,7 +39,7 @@ func (s *Server) ResumeMemory() {
 	s.memoryState.mu.Lock()
 	defer s.memoryState.mu.Unlock()
 	s.memoryState.paused = false
-	if s.memoryState.svc == nil && !s.lifecycle.draining.Load() {
+	if s.memoryState.svc == nil && !s.isDraining() {
 		s.initMemoryLocked(true)
 	}
 }
@@ -121,7 +121,7 @@ func (s *Server) memoryService() *memory.Service {
 	}
 	s.memoryState.mu.Lock()
 	defer s.memoryState.mu.Unlock()
-	if s.memoryState.svc == nil && !s.lifecycle.draining.Load() && !s.memoryState.paused {
+	if s.memoryState.svc == nil && !s.isDraining() && !s.memoryState.paused {
 		s.initMemoryLocked(false)
 	}
 	return s.memoryState.svc

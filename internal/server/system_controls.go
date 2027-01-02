@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +18,94 @@ import (
 )
 
 const systemRestartDispatchDelay = 120 * time.Millisecond
+
+func (s *Server) isDraining() bool { return s.lifecycle.draining.Load() }
+
+func (s *Server) sseStopChan() <-chan struct{} { return s.lifecycle.sseStopCh }
+
+func (s *Server) lifecycleCtxErr() error {
+	s.lifecycle.mu.Lock()
+	ctx := s.lifecycle.ctx
+	s.lifecycle.mu.Unlock()
+	if ctx != nil {
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (s *Server) acquireBackground(requireLiveCtx bool) (context.Context, func(), error) {
+	s.lifecycle.mu.Lock()
+	if s.lifecycle.closed {
+		s.lifecycle.mu.Unlock()
+		return nil, nil, context.Canceled
+	}
+	baseCtx := s.lifecycle.ctx
+	if requireLiveCtx {
+		if baseCtx == nil || baseCtx.Err() != nil {
+			s.lifecycle.mu.Unlock()
+			return nil, nil, context.Canceled
+		}
+	} else {
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		if err := baseCtx.Err(); err != nil {
+			s.lifecycle.mu.Unlock()
+			return nil, nil, err
+		}
+	}
+	s.lifecycle.bgWG.Add(1)
+	s.lifecycle.mu.Unlock()
+	return baseCtx, s.lifecycle.bgWG.Done, nil
+}
+
+func (s *Server) goBackground(requireLiveCtx bool, fn func(context.Context)) bool {
+	ctx, done, err := s.acquireBackground(requireLiveCtx)
+	if err != nil {
+		return false
+	}
+	go func() {
+		defer done()
+		fn(ctx)
+	}()
+	return true
+}
+
+func (s *Server) handoverHook() func(context.Context, HandoverRequest) (HandoverResult, error) {
+	s.lifecycle.handoverMu.RLock()
+	defer s.lifecycle.handoverMu.RUnlock()
+	return s.lifecycle.handoverFn
+}
+
+func (s *Server) deferRestartHook() func(context.Context, DeferRestartRequest) (DeferRestartResult, error) {
+	s.lifecycle.handoverMu.RLock()
+	defer s.lifecycle.handoverMu.RUnlock()
+	return s.lifecycle.deferRestartFn
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	adapters := s.runners.Adapters()
+	sort.Strings(adapters)
+	resp := map[string]any{
+		"status":   "ok",
+		"adapters": adapters,
+		"os":       goruntime.GOOS,
+	}
+	if ver := s.serverVersion(); ver != "" {
+		resp["version"] = ver
+	}
+	policy := s.currentHostRelayPolicy()
+	if s.remoteState.relay != nil {
+		policy = s.remoteState.relay.Policy()
+	}
+	if policy.DisableRemoteDevices {
+		resp["remoteDevicesDisabled"] = true
+	}
+	if policy.DisablePublicRelay {
+		resp["publicRelayDisabled"] = true
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
 
 // SystemRuntimeInfo summarizes host runtime state and available local self-rescue actions.
 type SystemRuntimeInfo struct {
