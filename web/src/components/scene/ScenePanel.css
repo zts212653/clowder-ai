@@ -78,6 +78,11 @@
   color: var(--ink-strong);
 }
 
+.wb-tab-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+.wb-tab-dot.is-active-op { background: var(--blue); }
+.wb-tab-dot.is-paused { background: var(--amber); }
+.wb-tab-dot.is-managed { background: var(--ink-3); }
+
 .wb-tab-term-dot {
   width: 6px;
   height: 6px;

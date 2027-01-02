@@ -126,13 +126,6 @@ const LAZY_CSS_EXEMPT = new Set([
   "ui/ViewerFindBar.tsx < components/CenterTabViewer.css",
   "ui/WorktreePRHint.tsx < components/StorageSettingsTab.css",
   "ui/WorktreePRHint.tsx < ui/WorktreePopover.css",
-  // Known gaps, still to fix: unstyled until the sheet's own view has been opened once.
-  "components/EvolutionDetailModal.tsx < components/InboxDrawer.css",
-  "components/VideoPreviewPlayer.tsx < components/CenterTabViewer.css",
-  "components/markdown/ImageLightboxParts.tsx < components/mobile/MobileMessageItem.css",
-  "components/scene/SceneWorkbenchHeader.tsx < components/BrowserTabView.css",
-  "components/works/workFormat.tsx < components/ApprovalWorks.css",
-  "ui/RelayImage.tsx < components/mobile/MobileMessageItem.css",
 ]);
 
 test("a lazy chunk brings the CSS for every class its modules use", () => {
@@ -186,7 +179,7 @@ test("a lazy chunk brings the CSS for every class its modules use", () => {
     const selectors = stripCssComments(readCached(file))
       .replace(/\{[^{}]*\}/g, "{}")
       .replace(/@[^{};]*\{(?:[^{}]*\{\})*[^{}]*\}/g, "");
-    for (const m of selectors.matchAll(/(?<=^|[,};])\s*\.([\w-]+)\s*(?=[,{])/g)) {
+    for (const m of selectors.matchAll(/(?<=^|[,};])\s*[a-z]*\.([\w-]+)\s*(?=[,{])/g)) {
       definedIn.set(m[1], [...(definedIn.get(m[1]) ?? []), file]);
     }
   }

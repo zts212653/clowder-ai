@@ -51,14 +51,9 @@
 
 .video-preview-fallback {
   width: 100%;
-  min-height: 240px;
 }
 
 @media (max-width: 420px) {
-  .video-preview-actions {
-    gap: 6px;
-  }
-
   .video-preview-actions .center-viewer-action-pill,
   .video-preview-actions .work-act-btn {
     padding: 0 12px;

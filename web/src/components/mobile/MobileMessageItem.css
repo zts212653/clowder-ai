@@ -559,22 +559,3 @@ span.m-dm-peer-btn {
   font-size: max(12px, var(--font-size-content) - 2px);
   color: var(--ink);
 }
-
-.m-img-skeleton {
-  display: inline-block;
-  min-width: 88px;
-  min-height: 72px;
-  border-radius: var(--r-sm);
-  background: var(--subtle);
-}
-
-.m-img-fallback {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 8px 12px;
-  border-radius: var(--r-sm);
-  background: var(--subtle);
-  color: var(--ink-3);
-  font-size: var(--text-sm);
-}

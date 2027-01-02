@@ -3,6 +3,7 @@ import { normalizeAvatarUrl } from "../lib/avatarCatalog";
 import { useI18n } from "../lib/i18n";
 import { isRelayTunneledMediaPath } from "../lib/mobileSheet";
 import { relayClient } from "../lib/relayClient";
+import "./RelayImage.css";
 
 /**
  * Resolves a daemon media URL so it works identically in local mode (direct src)
