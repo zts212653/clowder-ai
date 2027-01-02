@@ -60,13 +60,7 @@ func (s *Server) handleTopicGroups(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if apply {
-		id := r.PathValue("id")
-		s.suggestState.mu.Lock()
-		if t := s.suggestState.tasks[id]; t != nil && (t.Status == "done" || t.Status == "partial_error") {
-			delete(s.suggestState.tasks, id)
-			s.publishSuggestion(suggestProgress{ProjectID: id, RunID: t.RunID, Status: "idle"})
-		}
-		s.suggestState.mu.Unlock()
+		s.clearFinishedSuggestion(r.PathValue("id"))
 	}
 	if s.engine != nil {
 		s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "topic_groups_changed", Data: result})

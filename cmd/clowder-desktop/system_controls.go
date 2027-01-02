@@ -307,13 +307,9 @@ func (c *desktopSystemController) Restart(req desktopSystemRestartRequest) (desk
 					log.Printf("warn: desktop manual hot handover failed: %v", err)
 				}
 			}
-			if c.shell != nil {
-				c.shell.keepBackendOnQuit.Store(true)
-			}
+			c.shell.setKeepBackendOnQuit(true)
 			if err := c.scheduleSelfRelaunch(1 * time.Second); err != nil {
-				if c.shell != nil {
-					c.shell.keepBackendOnQuit.Store(false)
-				}
+				c.shell.setKeepBackendOnQuit(false)
 				c.restartInFlight.Store(false)
 				log.Printf("warn: desktop relaunch after hot handover failed: %v", err)
 				return
@@ -375,13 +371,9 @@ func (c *desktopSystemController) restartAttached(curURL, mode, reason string) (
 				_, _ = handoff.RequestHandover(ctx, curURL, handoff.HandoverRequest{Reason: reason})
 				cancel()
 			}
-			if c.shell != nil {
-				c.shell.keepBackendOnQuit.Store(true)
-			}
+			c.shell.setKeepBackendOnQuit(true)
 			if err := c.scheduleSelfRelaunch(1 * time.Second); err != nil {
-				if c.shell != nil {
-					c.shell.keepBackendOnQuit.Store(false)
-				}
+				c.shell.setKeepBackendOnQuit(false)
 				c.restartInFlight.Store(false)
 				log.Printf("warn: attached desktop relaunch failed: %v", err)
 				return
@@ -447,7 +439,7 @@ func (c *desktopSystemController) armManualIdleRestart(reason string) {
 			case <-watchCtx.Done():
 				return
 			case <-ticker.C:
-				if c.shell != nil && c.shell.quitting.Load() {
+				if c.shell.isQuitting() {
 					return
 				}
 				working, workErr := c.queryWorkingTopicsWithErr()
@@ -548,7 +540,7 @@ func (c *desktopSystemController) BeginShellRefreshQuit() error {
 	if c.shell == nil || strings.TrimSpace(c.shell.dataPath) == "" || !updater.IsKeepBackendOnQuitActive(filepath.Dir(c.shell.dataPath)) {
 		return errors.New("shell refresh quit requires active keep-backend marker")
 	}
-	c.shell.keepBackendOnQuit.Store(true)
+	c.shell.setKeepBackendOnQuit(true)
 	return nil
 }
 
@@ -565,9 +557,7 @@ func (c *desktopSystemController) quitForRestart() {
 		c.updater.quitForRelaunch()
 		return
 	}
-	if c.shell != nil {
-		c.shell.quitting.Store(true)
-	}
+	c.shell.markQuitting()
 	if c.app != nil {
 		app := c.app
 		application.InvokeAsync(func() { app.Quit() })
@@ -649,9 +639,7 @@ func (c *desktopSystemController) quitNow() {
 		c.quitAppFn()
 		return
 	}
-	if c.shell != nil {
-		c.shell.quitting.Store(true)
-	}
+	c.shell.markQuitting()
 	if c.app != nil {
 		app := c.app
 		application.InvokeAsync(func() { app.Quit() })

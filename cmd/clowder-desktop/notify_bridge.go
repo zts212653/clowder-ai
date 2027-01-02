@@ -410,6 +410,14 @@ func (b *desktopBridge) EmitNotificationClick(ev notificationClickEvent) {
 	b.emitSSE("notification_click", ev)
 }
 
+func (b *desktopBridge) attachBrowser(requireShell bool, connect func(*desktopShell) func()) {
+	b.mu.Lock()
+	if !b.closed && (!requireShell || b.browserShell != nil) {
+		b.browserStop = connect(b.browserShell)
+	}
+	b.mu.Unlock()
+}
+
 func (b *desktopBridge) isClosed() bool {
 	b.mu.Lock()
 	closed := b.closed

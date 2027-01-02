@@ -221,9 +221,11 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		writeErrOrNotFound(w, http.StatusBadRequest, err)
 		return
 	}
-	if settled.ActionType == socialPublishProfileAction && settled.Status == store.ApprovalRejected && s.remoteState.social != nil {
-		if err := s.remoteState.social.MarkProfileDismissed(time.Now().UTC()); err != nil {
-			log.Printf("warn: mark social profile dismissed failed: %v", err)
+	if settled.ActionType == socialPublishProfileAction && settled.Status == store.ApprovalRejected {
+		if sm := s.socialManager(); sm != nil {
+			if err := sm.MarkProfileDismissed(time.Now().UTC()); err != nil {
+				log.Printf("warn: mark social profile dismissed failed: %v", err)
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, engine.SanitizeApprovalForPublic(settled))

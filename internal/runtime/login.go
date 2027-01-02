@@ -406,6 +406,96 @@ func (f *loginFlow) isCancelled() bool {
 	return f.snap.Status == "cancelled"
 }
 
+func (f *loginFlow) activeShimDir() (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	active := f.snap.Status == "starting" || f.snap.Status == "waiting"
+	return f.shimDir, active
+}
+
+func (f *loginFlow) markBrowserLaunched() {
+	f.mu.Lock()
+	if (f.snap.Status == "starting" || f.snap.Status == "waiting") && !f.shimIntercepted {
+		f.snap.BrowserLaunched = true
+		f.snap.Status = "waiting"
+	}
+	f.mu.Unlock()
+}
+
+func (f *loginFlow) ingestChunk(chunk string) {
+	cleaned := cleanTerminalChunk(chunk)
+	if cleaned == "" {
+		return
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.rawAccum.WriteString(cleaned)
+	full := f.rawAccum.String()
+	if len(full) > loginOutputMaxBytes {
+		full = full[len(full)-loginOutputMaxBytes:]
+	}
+	f.snap.Output = strings.TrimSpace(full)
+
+	parsedURL, parsedCode, acceptsInput := parseLoginOutput(full)
+	if parsedURL != "" && (f.snap.AuthURL == "" || len(parsedURL) > len(f.snap.AuthURL)) {
+		f.snap.AuthURL = parsedURL
+	}
+	if parsedCode != "" {
+		f.snap.UserCode = parsedCode
+	}
+	if acceptsInput {
+		f.snap.AcceptsInput = true
+	}
+	if f.snap.Status == "starting" && (f.snap.AuthURL != "" || f.snap.UserCode != "" || f.snap.Output != "") {
+		f.snap.Status = "waiting"
+	}
+}
+
+func (f *loginFlow) ingestACPChunk(chunk string) {
+	cleaned := cleanTerminalChunk(chunk)
+	if cleaned == "" {
+		return
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.rawAccum.WriteString(cleaned)
+	full := f.rawAccum.String()
+	if len(full) > loginOutputMaxBytes {
+		full = full[len(full)-loginOutputMaxBytes:]
+	}
+	f.snap.Output = strings.TrimSpace(full)
+
+	shimURL, _ := parseAuthURL(full)
+	if shimURL != "" {
+		f.recordInterceptedAuthURLLocked(shimURL)
+	}
+}
+
+func (f *loginFlow) recordInterceptedAuthURL(rawURL string) {
+	u := strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordInterceptedAuthURLLocked(u)
+}
+
+func (f *loginFlow) recordInterceptedAuthURLLocked(u string) {
+	f.shimIntercepted = true
+	f.snap.BrowserLaunched = false
+	if f.snap.AuthURL == "" || len(u) > len(f.snap.AuthURL) {
+		f.snap.AuthURL = u
+	}
+	if f.snap.Status == "starting" {
+		f.snap.Status = "waiting"
+	}
+}
+
 // finishFlow releases the adapter only after credential restoration.
 func (m *LoginManager) finishFlow(f *loginFlow, adapterID string) {
 	defer close(f.done)

@@ -46,7 +46,7 @@ func (h *browserHost) reap(req browserRequest) browserMap {
 	}
 	revBefore := h.rev
 	var closed []int
-	for _, t := range h.tabs {
+	for _, t := range h.allTabs() {
 		if t.Owner == "" && (req.Type == "clean_all" || req.Type == "reap_session" && t.lastSession == req.SessionID) {
 			if len(t.engine.Dialog()) != 0 {
 				t.fail(t.answerDialog(false, ""))
@@ -73,7 +73,7 @@ func (h *browserHost) reap(req browserRequest) browserMap {
 	return browserMap{"closedTabIds": closed}
 }
 func (h *browserHost) dropTab(t *browserTab) {
-	if h.active == t {
+	if h.isActiveTab(t) {
 		h.hide()
 	}
 	t.dispose()
@@ -87,7 +87,7 @@ func (h *browserHost) newManaged(req browserRequest) (*browserTab, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(h.tabs)-h.userCount() >= 4 {
+	if h.managedCount() >= 4 {
 		oldest := h.evictionCandidate(req.SessionID)
 		if oldest == nil {
 			return nil, errors.New("CAPACITY: all four managed tabs are busy or protected")
@@ -95,7 +95,7 @@ func (h *browserHost) newManaged(req browserRequest) (*browserTab, error) {
 		h.dropTab(oldest)
 	}
 	t := &browserTab{host: h, used: time.Now(), browserState: browserState{TabID: fmt.Sprintf("agent-%d", h.seq+1), TopicID: req.TopicID, URL: u, Owner: req.SessionID, Loading: true}}
-	if h.tabs[t.TabID] != nil {
+	if h.tabByID(t.TabID) != nil {
 		return nil, errors.New("tab id conflict")
 	}
 	h.addTab(t)
@@ -120,8 +120,8 @@ func (h *browserHost) newManaged(req browserRequest) (*browserTab, error) {
 // tabs are always protected.
 func (h *browserHost) evictionCandidate(sessionID string) *browserTab {
 	var oldest, oldestLocal *browserTab
-	for _, t := range h.tabs {
-		if t.Owner == "" || t.Paused || t.Operation != "" || t.Loading || t == h.active {
+	for _, t := range h.allTabs() {
+		if t.Owner == "" || t.Paused || t.Operation != "" || t.Loading || h.isActiveTab(t) {
 			continue
 		}
 		if oldest == nil || t.used.Before(oldest.used) {
@@ -159,10 +159,7 @@ func (h *browserHost) resolve(req browserRequest) (*browserTab, browserMap, erro
 	tabs := req.Tool == "browser_tabs"
 	if tabs && (a.Action == "" || a.Action == "list") {
 		var b strings.Builder
-		var tabs []*browserTab
-		for _, t := range h.tabs {
-			tabs = append(tabs, t)
-		}
+		tabs := h.allTabs()
 		slices.SortFunc(tabs, func(a, b *browserTab) int { return a.BrowserID - b.BrowserID })
 		for _, t := range tabs {
 			if h.canOperate(t, req) {
@@ -187,7 +184,7 @@ func (h *browserHost) resolve(req browserRequest) (*browserTab, browserMap, erro
 		}
 		target = t
 	} else {
-		for _, t := range h.tabs {
+		for _, t := range h.allTabs() {
 			if t.BrowserID == id && h.canOperate(t, req) {
 				target = t
 				break

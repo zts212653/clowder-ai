@@ -738,18 +738,3 @@ func (m *Manager) SetRuntimeInfo(version string, startedAt time.Time) {
 	m.version = strings.TrimSpace(version)
 	m.startedAt = startedAt.UTC().Truncate(time.Second)
 }
-
-func (m *Manager) withLocked(fn func() error) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return fn()
-}
-
-func (m *Manager) withLoadedLocked(fn func() error) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.loadLocked(); err != nil {
-		return err
-	}
-	return fn()
-}

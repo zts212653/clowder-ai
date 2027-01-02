@@ -203,34 +203,29 @@ func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID, profileD
 	if !updated || len(bytes.TrimSpace(newAuth)) == 0 {
 		return
 	}
-	var latest Account
-	var batchAuth json.RawMessage
-	var synced bool
-	m.withVaultLock(func() {
-		v2 := m.readVaultLocked()
-		j := findAccountIndex(v2.Accounts, accID, adp)
-		var active bool
-		batchAuth, active = m.activeProfileBatchAuth(profileDir, batch)
-		if j < 0 || !active || !jsonRawEqual(v2.Accounts[j].Auth, batchAuth) {
-			return
-		}
-		if jsonRawEqual(newAuth, v2.Accounts[j].Auth) && (len(bytes.TrimSpace(newProf)) == 0 || jsonRawEqual(newProf, v2.Accounts[j].Profile)) {
-			return
-		}
-		v2.Accounts[j].Auth = cloneRaw(newAuth)
-		if len(bytes.TrimSpace(newProf)) > 0 {
-			v2.Accounts[j].Profile = cloneRaw(newProf)
-		}
-		v2.Accounts[j].UpdatedAt = time.Now().UTC()
-		if m.writeVaultLocked(v2) == nil {
-			m.updateProfileBatchAuth(profileDir, batch, newAuth)
-		}
-		latest = v2.Accounts[j]
-		synced = true
-	})
-	if synced {
-		_, _ = m.syncHostCredentialIfActive(syncCtx, drv, latest, batchAuth, false)
+	m.vaultMu.Lock()
+	v2 := m.readVaultLocked()
+	j := findAccountIndex(v2.Accounts, accID, adp)
+	batchAuth, active := m.activeProfileBatchAuth(profileDir, batch)
+	if j < 0 || !active || !jsonRawEqual(v2.Accounts[j].Auth, batchAuth) {
+		m.vaultMu.Unlock()
+		return
 	}
+	if jsonRawEqual(newAuth, v2.Accounts[j].Auth) && (len(bytes.TrimSpace(newProf)) == 0 || jsonRawEqual(newProf, v2.Accounts[j].Profile)) {
+		m.vaultMu.Unlock()
+		return
+	}
+	v2.Accounts[j].Auth = cloneRaw(newAuth)
+	if len(bytes.TrimSpace(newProf)) > 0 {
+		v2.Accounts[j].Profile = cloneRaw(newProf)
+	}
+	v2.Accounts[j].UpdatedAt = time.Now().UTC()
+	if m.writeVaultLocked(v2) == nil {
+		m.updateProfileBatchAuth(profileDir, batch, newAuth)
+	}
+	latest := v2.Accounts[j]
+	m.vaultMu.Unlock()
+	_, _ = m.syncHostCredentialIfActive(syncCtx, drv, latest, batchAuth, false)
 }
 
 // PrepareDefaultIsolatedRuntime returns an isolated config-home runtime for an unbound

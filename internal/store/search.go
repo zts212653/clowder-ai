@@ -385,7 +385,7 @@ func (s *Store) appendProjectPathPredicate(ctx context.Context, where []string, 
 }
 
 func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOptions, limit int) ([]TopicSearchHit, error) {
-	hasArchived := s.hasTopicArchivedCol.Load()
+	hasArchived := s.supportsTopicArchived()
 	if !hasArchived && opts.Archived == "only" {
 		return []TopicSearchHit{}, nil
 	}
@@ -482,8 +482,8 @@ func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOpt
 }
 
 func (s *Store) searchMessages(ctx context.Context, terms []string, opts SearchOptions, limit int) ([]MessageSearchHit, bool, error) {
-	hasAttCol := s.hasAttachmentsCol.Load()
-	hasArchived := s.hasTopicArchivedCol.Load()
+	hasAttCol := s.supportsAttachments()
+	hasArchived := s.supportsTopicArchived()
 	if !hasArchived && opts.Archived == "only" {
 		return []MessageSearchHit{}, false, nil
 	}

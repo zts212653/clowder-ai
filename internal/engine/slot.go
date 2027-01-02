@@ -166,6 +166,22 @@ func (s *agentSlot) closeHandleReadyLocked() {
 // 4-state topic transitions, and SSE broadcast.
 // TurnAccountBinding describes the account credentials and provenance resolved for one agent turn.
 
+func (e *Engine) interruptQueueLocked(s *agentSlot) {
+	for _, pending := range s.queue {
+		e.finishLocked(pending, store.StatusInterrupted, false)
+	}
+	s.queue = nil
+}
+
+func (s *agentSlot) hasQueued() bool { return len(s.queue) > 0 }
+
+func (s *agentSlot) queuedHead() (queuedTask, bool) {
+	if len(s.queue) == 0 {
+		return queuedTask{}, false
+	}
+	return s.queue[0], true
+}
+
 func (e *Engine) isAgentActive(topicID, agentID string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()

@@ -32,6 +32,66 @@ type relayHost struct {
 	backend  func() string
 }
 
+func (h *browserHost) initTabs() {
+	if h.tabs == nil {
+		h.tabs = make(map[string]*browserTab)
+	}
+}
+
+func (h *browserHost) tabByID(id string) *browserTab {
+	if h == nil {
+		return nil
+	}
+	return h.tabs[id]
+}
+
+func (h *browserHost) hasTabs() bool {
+	return h != nil && len(h.tabs) > 0
+}
+
+func (h *browserHost) removeTab(id string) {
+	if h == nil {
+		return
+	}
+	delete(h.tabs, id)
+}
+
+func (h *browserHost) allTabs() []*browserTab {
+	if h == nil || len(h.tabs) == 0 {
+		return nil
+	}
+	out := make([]*browserTab, 0, len(h.tabs))
+	for _, t := range h.tabs {
+		out = append(out, t)
+	}
+	return out
+}
+
+func (h *browserHost) activeTab() *browserTab {
+	if h == nil {
+		return nil
+	}
+	return h.active
+}
+
+func (h *browserHost) isActiveTab(t *browserTab) bool {
+	return h != nil && h.active == t
+}
+
+func (h *browserHost) setActiveTab(t *browserTab) {
+	h.active = t
+}
+
+func (h *browserHost) clearActiveTab() *browserTab {
+	t := h.active
+	h.active = nil
+	return t
+}
+
+func (t *browserTab) live() bool {
+	return t.host != nil && t.host.tabs[t.TabID] == t
+}
+
 func (h *browserHost) nextRev() uint64 {
 	h.rev++
 	return h.rev
@@ -245,6 +305,23 @@ func (h *browserHost) snapshotTabs() []browserState {
 	sort.Slice(out, func(i, j int) bool { return out[i].BrowserID < out[j].BrowserID })
 	return out
 }
+
+func (h *browserHost) choices() []browserChoice {
+	candidates := make([]browserEvictionCandidate, 0, len(h.tabs))
+	for _, t := range h.tabs {
+		if t.Owner != "" {
+			continue
+		}
+		candidates = append(candidates, browserEvictionCandidate{
+			TabID:  t.TabID,
+			Title:  t.Title,
+			URL:    t.URL,
+			Pinned: t.pinned,
+			Used:   t.used,
+		})
+	}
+	return selectBrowserEvictionChoices(candidates)
+}
 func (h *browserHost) control(t *browserTab, action string) (browserState, error) {
 	if t == nil {
 		return browserState{}, errors.New("missing tab")
@@ -321,6 +398,7 @@ func (t *browserTab) expireDialog() {
 }
 
 func (h *browserHost) addTab(t *browserTab) {
+	h.initTabs()
 	h.seq++
 	t.BrowserID = h.seq
 	t.initPlatform()

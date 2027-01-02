@@ -135,71 +135,70 @@ func (m *Manager) PostProactiveMessage(ctx context.Context, content, cue string)
 		return SayResult{}, err
 	}
 
-	var topicID string
-	var msg store.Message
-	var gated *SayResult
-	if err := m.withLoadedLocked(func() error {
-		var mainID string
-		topicID, mainID = m.topicAndMainAgentLocked()
-		if m.store == nil || topicID == "" {
-			return errors.New("companion topic is not ready")
-		}
-
-		now := m.nowFn()
-		today := now.In(time.Local).Format("2006-01-02")
-		sentToday := m.cfg.ProactiveSentToday
-		if m.cfg.ProactiveDay != today {
-			sentToday = 0
-		}
-		if m.cfg.MaxProactivePerDay > 0 && sentToday >= m.cfg.MaxProactivePerDay {
-			reason := fmt.Sprintf("今日主动开口已达上限（%d/%d）", sentToday, m.cfg.MaxProactivePerDay)
-			gated = &SayResult{Sent: false, Gated: true, GateReason: reason}
-			return nil
-		}
-		if m.cfg.ProactiveCooldownHours > 0 && m.cfg.LastProactiveAt != "" {
-			if prev, err := time.Parse(time.RFC3339, m.cfg.LastProactiveAt); err == nil {
-				cooldown := time.Duration(m.cfg.ProactiveCooldownHours) * time.Hour
-				if now.Sub(prev) < cooldown {
-					rem := cooldown - now.Sub(prev)
-					reason := fmt.Sprintf("距上次主动开口冷却中（剩余约 %d 分钟）", int(rem.Minutes())+1)
-					gated = &SayResult{Sent: false, Gated: true, GateReason: reason}
-					return nil
-				}
-			}
-		}
-
-		senderName := mainID
-		if a, err := m.store.GetResolvedAgent(ctx, mainID); err == nil && a.DisplayName != "" {
-			senderName = a.DisplayName
-		}
-		routingNote := "proactive"
-		if c := m.resolveProactiveCue(ctx, cue, m.cloneLoopsLocked(), m.cloneMemoriesLocked()); c != "" {
-			routingNote = "proactive:" + c
-		}
-		created, err := m.store.CreateMessage(ctx, store.Message{
-			TopicID:     topicID,
-			SenderType:  store.SenderAgent,
-			SenderName:  senderName,
-			AgentID:     mainID,
-			Content:     content,
-			RoutingNote: routingNote,
-			Status:      store.StatusComplete,
-			Channel:     store.ChannelPublic,
-		})
-		if err != nil {
-			return err
-		}
-		msg = created
-		m.cfg.ProactiveDay = today
-		m.cfg.ProactiveSentToday = sentToday + 1
-		m.cfg.LastProactiveAt = now.UTC().Format(time.RFC3339)
-		m.recordRunProactiveSentLocked()
-		return m.saveConfigLocked()
-	}); err != nil {
+	m.mu.Lock()
+	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
 		return SayResult{}, err
 	}
-	if gated != nil {
-		return *gated, nil
+	topicID, mainID := m.topicAndMainAgentLocked()
+	if m.store == nil || topicID == "" {
+		m.mu.Unlock()
+		return SayResult{}, errors.New("companion topic is not ready")
+	}
+
+	now := m.nowFn()
+	today := now.In(time.Local).Format("2006-01-02")
+	sentToday := m.cfg.ProactiveSentToday
+	if m.cfg.ProactiveDay != today {
+		sentToday = 0
+	}
+	if m.cfg.MaxProactivePerDay > 0 && sentToday >= m.cfg.MaxProactivePerDay {
+		reason := fmt.Sprintf("今日主动开口已达上限（%d/%d）", sentToday, m.cfg.MaxProactivePerDay)
+		m.mu.Unlock()
+		return SayResult{Sent: false, Gated: true, GateReason: reason}, nil
+	}
+	if m.cfg.ProactiveCooldownHours > 0 && m.cfg.LastProactiveAt != "" {
+		if prev, err := time.Parse(time.RFC3339, m.cfg.LastProactiveAt); err == nil {
+			cooldown := time.Duration(m.cfg.ProactiveCooldownHours) * time.Hour
+			if now.Sub(prev) < cooldown {
+				rem := cooldown - now.Sub(prev)
+				reason := fmt.Sprintf("距上次主动开口冷却中（剩余约 %d 分钟）", int(rem.Minutes())+1)
+				m.mu.Unlock()
+				return SayResult{Sent: false, Gated: true, GateReason: reason}, nil
+			}
+		}
+	}
+
+	senderName := mainID
+	if a, err := m.store.GetResolvedAgent(ctx, mainID); err == nil && a.DisplayName != "" {
+		senderName = a.DisplayName
+	}
+	routingNote := "proactive"
+	if c := m.resolveProactiveCue(ctx, cue, m.cloneLoopsLocked(), m.cloneMemoriesLocked()); c != "" {
+		routingNote = "proactive:" + c
+	}
+	msg, err := m.store.CreateMessage(ctx, store.Message{
+		TopicID:     topicID,
+		SenderType:  store.SenderAgent,
+		SenderName:  senderName,
+		AgentID:     mainID,
+		Content:     content,
+		RoutingNote: routingNote,
+		Status:      store.StatusComplete,
+		Channel:     store.ChannelPublic,
+	})
+	if err != nil {
+		m.mu.Unlock()
+		return SayResult{}, err
+	}
+	m.cfg.ProactiveDay = today
+	m.cfg.ProactiveSentToday = sentToday + 1
+	m.cfg.LastProactiveAt = now.UTC().Format(time.RFC3339)
+	m.recordRunProactiveSentLocked()
+	saveErr := m.saveConfigLocked()
+	m.mu.Unlock()
+	if saveErr != nil {
+		return SayResult{}, saveErr
 	}
 	tp, _ := m.store.TouchTopicActivity(ctx, topicID)
 

@@ -277,45 +277,45 @@ func (m *Manager) ReconcileDSHProviders() error {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return nil
 	}
-	return m.withProviderLock(func() error {
-		v := m.readVault()
-		hasDesiredYAML := false
-		for _, p := range v.Providers {
-			if !p.Targets[AdapterDeepSeek] {
-				continue
-			}
-			if _, ok := p.activeKey(); !ok {
-				continue
-			}
-			if !(p.Preset == "deepseek" && isOfficialDeepSeekURL(p.BaseURL)) && p.BaseURL != "" {
-				hasDesiredYAML = true
-				break
-			}
+	m.providerMu.Lock()
+	defer m.providerMu.Unlock()
+	v := m.readVault()
+	hasDesiredYAML := false
+	for _, p := range v.Providers {
+		if !p.Targets[AdapterDeepSeek] {
+			continue
 		}
-		if !hasDesiredYAML {
-			return nil
+		if _, ok := p.activeKey(); !ok {
+			continue
 		}
-		targetPath, _ := dshProviderConfigTarget(dir)
-		if raw, err := os.ReadFile(targetPath); err == nil && strings.Contains(string(raw), strings.TrimSpace(dshYAMLBeginMarker)) {
-			return nil
+		if !(p.Preset == "deepseek" && isOfficialDeepSeekURL(p.BaseURL)) && p.BaseURL != "" {
+			hasDesiredYAML = true
+			break
 		}
-		nextOwned, err := syncDSHProviders(m, v.Providers, v.ProviderApplied[AdapterDeepSeek])
-		if err != nil {
-			return err
-		}
-		if v.ProviderApplied == nil {
-			v.ProviderApplied = map[string][]string{}
-		}
-		if !slices.Equal(v.ProviderApplied[AdapterDeepSeek], nextOwned) {
-			if len(nextOwned) == 0 {
-				delete(v.ProviderApplied, AdapterDeepSeek)
-			} else {
-				v.ProviderApplied[AdapterDeepSeek] = nextOwned
-			}
-			return m.commitProviders(v, false)
-		}
+	}
+	if !hasDesiredYAML {
 		return nil
-	})
+	}
+	targetPath, _ := dshProviderConfigTarget(dir)
+	if raw, err := os.ReadFile(targetPath); err == nil && strings.Contains(string(raw), strings.TrimSpace(dshYAMLBeginMarker)) {
+		return nil
+	}
+	nextOwned, err := syncDSHProviders(m, v.Providers, v.ProviderApplied[AdapterDeepSeek])
+	if err != nil {
+		return err
+	}
+	if v.ProviderApplied == nil {
+		v.ProviderApplied = map[string][]string{}
+	}
+	if !slices.Equal(v.ProviderApplied[AdapterDeepSeek], nextOwned) {
+		if len(nextOwned) == 0 {
+			delete(v.ProviderApplied, AdapterDeepSeek)
+		} else {
+			v.ProviderApplied[AdapterDeepSeek] = nextOwned
+		}
+		return m.commitProviders(v, false)
+	}
+	return nil
 }
 
 // syncDSHProviders updates ~/.dsh/.env and surgical marker blocks in ~/.dsh/cordis.patch.yml

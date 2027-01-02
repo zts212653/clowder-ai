@@ -14,16 +14,9 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-func (s *Server) friendsManager() *friends.Manager {
-	return s.remoteState.friends.Load()
-}
-
 // SetFriendsManager wires the Cat Friends cross-machine manager onto the HTTP server and engine.
 func (s *Server) SetFriendsManager(mgr *friends.Manager) {
-	s.remoteState.reservedPortsMu.Lock()
-	s.remoteState.friends.Store(mgr)
-	reserved := append([]int(nil), s.remoteState.reservedPorts...)
-	s.remoteState.reservedPortsMu.Unlock()
+	reserved := s.storeFriendsManager(mgr)
 	if mgr == nil {
 		return
 	}

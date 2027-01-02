@@ -48,7 +48,7 @@ func (t *browserTab) wakePlatform() error {
 			return err
 		}
 	}
-	if t.ctrl != nil && t.host.active != t {
+	if t.ctrl != nil && !t.host.isActiveTab(t) {
 		if err := t.ctrl.putBounds(t.backgroundBounds()); err != nil {
 			return err
 		}
@@ -61,7 +61,7 @@ func (t *browserTab) wakePlatform() error {
 	return nil
 }
 func (t *browserTab) finishPlatform() {
-	if t.ctrl != nil && t.host.active != t {
+	if t.ctrl != nil && !t.host.isActiveTab(t) {
 		t.fail(t.ctrl.call(4, 0))
 	}
 	if t.web != nil && t.Owner == "" {
@@ -185,7 +185,7 @@ func (t *browserTab) prepare(ctx context.Context) error {
 	}
 	var enable bool
 	if err := t.host.onUI(ctx, func() error {
-		if t.host.active != t {
+		if !t.host.isActiveTab(t) {
 			if err := t.ctrl.call(4, 1); err != nil {
 				return err
 			}

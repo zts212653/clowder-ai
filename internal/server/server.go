@@ -153,16 +153,8 @@ type serverDiagnosticsState struct {
 	telemetry *diagnostics.TelemetryHandler
 }
 
-type serverLifecycle struct {
-	draining              atomic.Bool
-	mu                    sync.Mutex
-	ctx                   context.Context
-	cancel                context.CancelFunc
-	closed                bool
-	bgWG                  sync.WaitGroup
-	sseStopOnce           sync.Once
-	sseStopCh             chan struct{}
-	handoverMu            sync.RWMutex
+type lifecycleHooks struct {
+	startedAt             time.Time
 	handoverFn            func(ctx context.Context, req HandoverRequest) (HandoverResult, error)
 	plannedRestartFn      func(ctx context.Context, req PlannedRestartRequest) (PlannedRestartResult, error)
 	clearPlannedRestartFn func(ctx context.Context) error
@@ -171,11 +163,23 @@ type serverLifecycle struct {
 	shutdownFn            func(ctx context.Context, req ShutdownRequest) error
 	beginFactoryResetFn   func(ctx context.Context, dataPath string) (BeginFactoryResetResult, error)
 	resumeFactoryResetFn  func(ctx context.Context) error
-	managedByDesktop      atomic.Bool
-	restartInFlight       atomic.Bool
-	idleRestartPending    atomic.Bool
-	startedAt             time.Time
-	autoArchiver          *autoArchiveLoop
+}
+
+type serverLifecycle struct {
+	draining    atomic.Bool
+	mu          sync.Mutex
+	ctx         context.Context
+	cancel      context.CancelFunc
+	closed      bool
+	bgWG        sync.WaitGroup
+	sseStopOnce sync.Once
+	sseStopCh   chan struct{}
+	handoverMu  sync.RWMutex
+	lifecycleHooks
+	managedByDesktop   atomic.Bool
+	restartInFlight    atomic.Bool
+	idleRestartPending atomic.Bool
+	autoArchiver       *autoArchiveLoop
 }
 
 type serverOSHooks struct {
@@ -311,9 +315,9 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 	})
 	s.loadBrowserConfig()
 	s.updateState.cliLoop = newCLIUpdateLoop(s)
-	s.speechH = speech.NewHandler(func() *plugins.Manager { return s.plugins })
+	s.speechH = speech.NewHandler(s.pluginsManager)
 	s.terminalH = terminal.NewHandler(s.terms, s.lifecycle.sseStopCh, isAllowedRequestOrigin)
-	s.themeH = theme.NewHandler(func() *plugins.Manager { return s.plugins }, theme.AccessPolicy{
+	s.themeH = theme.NewHandler(s.pluginsManager, theme.AccessPolicy{
 		IsLoopback:      isLoopbackRequest,
 		IsAllowedHost:   isAllowedLocalHost,
 		IsAllowedOrigin: isAllowedRequestOrigin,
@@ -390,7 +394,34 @@ func (s *Server) SetCommonsDataPath(dataPath string) { s.commonsH.SetDataPath(da
 
 func (s *Server) accountsManager() *accounts.Manager   { return s.accounts.Load() }
 func (s *Server) relayManager() *relay.Manager         { return s.remoteState.relay.Load() }
+func (s *Server) friendsManager() *friends.Manager     { return s.remoteState.friends.Load() }
 func (s *Server) groupsManager() *friends.GroupManager { return s.remoteState.groups.Load() }
+
+func (s *Server) storeFriendsManager(mgr *friends.Manager) []int {
+	s.remoteState.reservedPortsMu.Lock()
+	defer s.remoteState.reservedPortsMu.Unlock()
+	s.remoteState.friends.Store(mgr)
+	return append([]int(nil), s.remoteState.reservedPorts...)
+}
+
+func (s *Server) storeGroupsManager(mgr *friends.GroupManager) *relay.Manager {
+	s.remoteState.reservedPortsMu.Lock()
+	defer s.remoteState.reservedPortsMu.Unlock()
+	s.remoteState.groups.Store(mgr)
+	return s.relayManager()
+}
+
+func (s *Server) friendsAndGroupsManagers() (*friends.Manager, *friends.GroupManager) {
+	s.remoteState.reservedPortsMu.Lock()
+	defer s.remoteState.reservedPortsMu.Unlock()
+	return s.friendsManager(), s.groupsManager()
+}
+
+func (s *Server) lifecycleHooksSnapshot() lifecycleHooks {
+	s.lifecycle.handoverMu.RLock()
+	defer s.lifecycle.handoverMu.RUnlock()
+	return s.lifecycle.lifecycleHooks
+}
 
 func (s *Server) onTurnSuccess(agent store.Agent) {
 	s.ClearAgentAuthFailure(agent)

@@ -72,13 +72,13 @@ func (t *browserTab) attach() error {
 	h := t.host
 	for slot, fn := range map[int]func(*wvObject) error{
 		15: func(*wvObject) error {
-			if h.active == t {
+			if h.isActiveTab(t) {
 				h.focused = true
 			}
 			return nil
 		},
 		17: func(*wvObject) error {
-			if h.active == t {
+			if h.isActiveTab(t) {
 				h.focused = false
 			}
 			return nil

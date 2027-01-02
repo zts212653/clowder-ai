@@ -67,10 +67,10 @@ func (m *Manager) recordOrganizeRunLocked(run OrganizeRun, manual bool) {
 
 // ListOrganizeRuns returns the kept organize records, oldest first.
 func (m *Manager) ListOrganizeRuns(_ context.Context) ([]OrganizeRun, error) {
-	var out []OrganizeRun
-	err := m.withLoadedLocked(func() error {
-		out = append([]OrganizeRun{}, m.organizeRuns...)
-		return nil
-	})
-	return out, err
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.loadLocked(); err != nil {
+		return nil, err
+	}
+	return append([]OrganizeRun{}, m.organizeRuns...), nil
 }

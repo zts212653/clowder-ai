@@ -17,10 +17,7 @@ import (
 
 // SetGroupsManager wires the Cat Groups E2EE collaboration manager onto HTTP server and engine.
 func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
-	s.remoteState.reservedPortsMu.Lock()
-	s.remoteState.groups.Store(mgr)
-	relayMgr := s.relayManager()
-	s.remoteState.reservedPortsMu.Unlock()
+	relayMgr := s.storeGroupsManager(mgr)
 	if mgr == nil {
 		return
 	}
@@ -251,10 +248,7 @@ func (s *Server) handleLocalGroupCatReply(ctx context.Context, mgr *friends.Grou
 }
 
 func (s *Server) wireFriendsGroupHooks() {
-	s.remoteState.reservedPortsMu.Lock()
-	fm := s.friendsManager()
-	gm := s.groupsManager()
-	s.remoteState.reservedPortsMu.Unlock()
+	fm, gm := s.friendsAndGroupsManagers()
 	if fm != nil && s.store != nil {
 		fm.SetHasGroupsProvider(func() bool {
 			groups, err := s.store.ListCatGroups(context.Background())

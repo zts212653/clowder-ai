@@ -28,46 +28,41 @@ func (m *Manager) AddCapture(ctx context.Context, in CreateCaptureInput) (Captur
 		return Capture{}, false, err
 	}
 
-	var (
-		result Capture
-		dedup  bool
-	)
-	if err := m.withLoadedLocked(func() error {
-		now := m.nowFn()
-		for _, existing := range m.captures {
-			if existing.Status != "pending" {
-				continue
-			}
-			if existing.URL == capItem.URL && existing.Title == capItem.Title &&
-				existing.Selection == capItem.Selection && existing.Excerpt == capItem.Excerpt &&
-				existing.Note == capItem.Note {
-				if prevAt, pErr := time.Parse(time.RFC3339, existing.CreatedAt); pErr == nil && now.Sub(prevAt) <= captureDedupeWindow {
-					result = existing
-					dedup = true
-					return nil
-				}
-			}
-		}
-
-		next := make([]Capture, 0, len(m.captures)+1)
-		next = append(next, capItem)
-		next = append(next, m.captures...)
-		if err := trimCapturesDigestedOnly(&next, MaxCaptureCount); err != nil {
-			return err
-		}
-		if err := atomicWriteJSON(m.capturesPath(), next); err != nil {
-			return err
-		}
-		m.captures = next
-		result = capItem
-		return nil
-	}); err != nil {
+	m.mu.Lock()
+	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
 		return Capture{}, false, err
 	}
-	if !dedup {
-		m.publishUpdated(ctx)
+	now := m.nowFn()
+	for _, existing := range m.captures {
+		if existing.Status != "pending" {
+			continue
+		}
+		if existing.URL == capItem.URL && existing.Title == capItem.Title &&
+			existing.Selection == capItem.Selection && existing.Excerpt == capItem.Excerpt &&
+			existing.Note == capItem.Note {
+			if prevAt, pErr := time.Parse(time.RFC3339, existing.CreatedAt); pErr == nil && now.Sub(prevAt) <= captureDedupeWindow {
+				m.mu.Unlock()
+				return existing, true, nil
+			}
+		}
 	}
-	return result, dedup, nil
+
+	next := make([]Capture, 0, len(m.captures)+1)
+	next = append(next, capItem)
+	next = append(next, m.captures...)
+	if err := trimCapturesDigestedOnly(&next, MaxCaptureCount); err != nil {
+		m.mu.Unlock()
+		return Capture{}, false, err
+	}
+	if err := atomicWriteJSON(m.capturesPath(), next); err != nil {
+		m.mu.Unlock()
+		return Capture{}, false, err
+	}
+	m.captures = next
+	m.mu.Unlock()
+	m.publishUpdated(ctx)
+	return capItem, false, nil
 }
 
 // ListCaptures returns stored external captures filtered by optional status ("pending"|"digested").
@@ -79,21 +74,20 @@ func (m *Manager) ListCaptures(ctx context.Context, status string, limit int) ([
 	if limit <= 0 || limit > MaxCaptureCount {
 		limit = SnapshotCaptureLimit
 	}
-	var out []Capture
-	if err := m.withLoadedLocked(func() error {
-		out = make([]Capture, 0, min(limit, len(m.captures)))
-		for _, c := range m.captures {
-			if status != "" && c.Status != status {
-				continue
-			}
-			out = append(out, clipCaptureForView(c))
-			if len(out) >= limit {
-				break
-			}
-		}
-		return nil
-	}); err != nil {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.loadLocked(); err != nil {
 		return nil, err
+	}
+	out := make([]Capture, 0, min(limit, len(m.captures)))
+	for _, c := range m.captures {
+		if status != "" && c.Status != status {
+			continue
+		}
+		out = append(out, clipCaptureForView(c))
+		if len(out) >= limit {
+			break
+		}
 	}
 	return out, nil
 }
@@ -101,22 +95,25 @@ func (m *Manager) ListCaptures(ctx context.Context, status string, limit int) ([
 // DeleteCapture removes one stored external capture by ID, committing memory only after disk write succeeds.
 func (m *Manager) DeleteCapture(ctx context.Context, id string) error {
 	id = strings.TrimSpace(id)
-	if err := m.withLoadedLocked(func() error {
-		idx := slices.IndexFunc(m.captures, func(c Capture) bool { return c.ID == id })
-		if idx < 0 {
-			return ErrCaptureNotFound
-		}
-		next := make([]Capture, 0, len(m.captures)-1)
-		next = append(next, m.captures[:idx]...)
-		next = append(next, m.captures[idx+1:]...)
-		if err := atomicWriteJSON(m.capturesPath(), next); err != nil {
-			return err
-		}
-		m.captures = next
-		return nil
-	}); err != nil {
+	m.mu.Lock()
+	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
 		return err
 	}
+	idx := slices.IndexFunc(m.captures, func(c Capture) bool { return c.ID == id })
+	if idx < 0 {
+		m.mu.Unlock()
+		return ErrCaptureNotFound
+	}
+	next := make([]Capture, 0, len(m.captures)-1)
+	next = append(next, m.captures[:idx]...)
+	next = append(next, m.captures[idx+1:]...)
+	if err := atomicWriteJSON(m.capturesPath(), next); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	m.captures = next
+	m.mu.Unlock()
 	m.publishUpdated(ctx)
 	return nil
 }

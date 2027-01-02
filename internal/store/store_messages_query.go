@@ -93,7 +93,7 @@ type TopicAttachmentMessage struct {
 
 // ListPublicAttachmentMessages returns only public messages with non-empty attachments in ascending seq order.
 func (s *Store) ListPublicAttachmentMessages(ctx context.Context, topicID string) ([]TopicAttachmentMessage, error) {
-	if !s.hasAttachmentsCol.Load() {
+	if !s.supportsAttachments() {
 		return []TopicAttachmentMessage{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
@@ -147,7 +147,7 @@ func (s *Store) ListTopicsByPeerTopic(ctx context.Context, peerPattern string, e
 		args = append(args, formatSortableTimestamp(since))
 	}
 	archivedCol := `''`
-	if s.hasTopicArchivedCol.Load() {
+	if s.supportsTopicArchived() {
 		archivedCol = `t.archived_at`
 	}
 	query := `SELECT t.id, t.title, t.external_key, t.status_note, ` + archivedCol + `, MAX(m.created_at) AS last_at, MAX(m.created_at)

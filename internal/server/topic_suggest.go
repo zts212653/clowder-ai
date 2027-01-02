@@ -306,6 +306,15 @@ func (s *Server) cancelProjectSuggestion(projectID string) {
 	}
 	s.suggestState.mu.Unlock()
 }
+
+func (s *Server) clearFinishedSuggestion(projectID string) {
+	s.suggestState.mu.Lock()
+	if t := s.suggestState.tasks[projectID]; t != nil && (t.Status == "done" || t.Status == "partial_error") {
+		delete(s.suggestState.tasks, projectID)
+		s.publishSuggestion(suggestProgress{ProjectID: projectID, RunID: t.RunID, Status: "idle"})
+	}
+	s.suggestState.mu.Unlock()
+}
 func (s *Server) publishSuggestion(p suggestProgress) {
 	if s.engine != nil {
 		s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "topic_group_suggest_updated", Data: p})

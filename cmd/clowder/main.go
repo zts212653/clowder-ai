@@ -348,7 +348,7 @@ func buildServeOptions(addr, dataPath, startExe string, managedByDesktop bool) l
 	return localserver.Options{
 		Addr:             addr,
 		DataPath:         dataPath,
-		Version:          version,
+		Version:          currentVersion(),
 		BuildDate:        buildDate,
 		SeedCwdProject:   false,
 		ManagedByDesktop: managedByDesktop,

@@ -22,21 +22,29 @@ var factoryResetPauseLease = 30 * time.Second
 // until shutdown. Call resume if the cold relaunch cannot be scheduled.
 func (inst *Instance) BeginFactoryReset(ctx context.Context, db string) ([]ResetTopic, func(), error) {
 	inst.handoverMu.Lock()
-	if inst.eng == nil || !procutil.SamePath(db, inst.dataPath) || inst.handoverActive || inst.handedOff.Load() {
+	if inst.eng == nil || !procutil.SamePath(db, inst.dataPath) || inst.handoverActive || inst.HandedOff() {
 		inst.handoverMu.Unlock()
 		return nil, nil, errors.New("backend unavailable or handing over")
 	}
 	ids := inst.eng.ActiveTopicIDs()
+	var resumeFn func()
 	if len(ids) == 0 {
 		var resume func()
 		ids, resume = inst.eng.PauseForReset()
 		if resume != nil {
 			inst.handoverActive = true
-			inst.handoverMu.Unlock()
-			return nil, func() { inst.handoverMu.Lock(); resume(); inst.handoverActive = false; inst.handoverMu.Unlock() }, nil
+			resumeFn = func() {
+				inst.handoverMu.Lock()
+				defer inst.handoverMu.Unlock()
+				resume()
+				inst.handoverActive = false
+			}
 		}
 	}
 	inst.handoverMu.Unlock()
+	if resumeFn != nil {
+		return nil, resumeFn, nil
+	}
 	topics := make([]ResetTopic, 0, len(ids))
 	for _, id := range ids {
 		topics = append(topics, ResetTopic{ID: id, Title: inst.topicTitle(ctx, id), Status: "working"})
@@ -110,10 +118,10 @@ func (inst *Instance) expireFactoryResetLease(gen uint64) {
 
 func (inst *Instance) stopResetLeaseTimer() {
 	inst.handoverMu.Lock()
+	defer inst.handoverMu.Unlock()
 	inst.resetLeaseGen++
 	if inst.resetLeaseTimer != nil {
 		inst.resetLeaseTimer.Stop()
 		inst.resetLeaseTimer = nil
 	}
-	inst.handoverMu.Unlock()
 }

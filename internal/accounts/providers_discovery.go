@@ -200,11 +200,10 @@ func inferPresetFromHostKey(hostKey string) (preset, id, name, baseURL, protocol
 }
 
 func (m *Manager) discoverProviders() {
-	_ = m.withProviderLock(func() error {
-		v := m.readVault()
-		if m.seedProvidersFromHost(&v) {
-			_ = m.commitProviders(v, false)
-		}
-		return nil
-	})
+	m.providerMu.Lock()
+	defer m.providerMu.Unlock()
+	v := m.readVault()
+	if m.seedProvidersFromHost(&v) {
+		_ = m.commitProviders(v, false)
+	}
 }

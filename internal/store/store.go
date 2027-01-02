@@ -206,6 +206,19 @@ func (s *Store) initSchemaCapabilities() {
 	s.hasAttachmentsCol.Store(s.hasTableColumn(ctx, "messages", "attachments_json"))
 }
 
+func (s *Store) markAllSchemaCapabilitiesPresent() {
+	s.hasStreamRevCol = true
+	s.hasQuoteCol = true
+	s.hasQueueQuoteCol = true
+	s.hasTitleHistoryCol.Store(true)
+	s.hasTopicArchivedCol.Store(true)
+	s.hasProjectPathKeyCol.Store(true)
+	s.hasAttachmentsCol.Store(true)
+}
+
+func (s *Store) supportsTopicArchived() bool { return s.hasTopicArchivedCol.Load() }
+func (s *Store) supportsAttachments() bool   { return s.hasAttachmentsCol.Load() }
+
 // Path returns the underlying database path passed to Open.
 func (s *Store) Path() string {
 	if s == nil {

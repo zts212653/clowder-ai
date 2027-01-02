@@ -161,7 +161,8 @@ func (h socialPublishProfileHandler) Validate(_ context.Context, _ store.Topic, 
 }
 
 func (h socialPublishProfileHandler) Execute(ctx context.Context, a store.Approval) (any, string, error) {
-	if h.s.remoteState.social == nil {
+	sm := h.s.socialManager()
+	if sm == nil {
 		return nil, "", errors.New("social manager unavailable")
 	}
 	var in relay.CommunityProfileInput
@@ -169,7 +170,7 @@ func (h socialPublishProfileHandler) Execute(ctx context.Context, a store.Approv
 		return nil, "", err
 	}
 	h.s.fillSocialProfileAvatar(ctx, &in)
-	prof, localWarn, err := h.s.remoteState.social.PublishProfile(ctx, in)
+	prof, localWarn, err := sm.PublishProfile(ctx, in)
 	if err != nil {
 		return nil, "", err
 	}
@@ -225,14 +226,15 @@ func (h socialCreatePostHandler) Validate(_ context.Context, _ store.Topic, raw 
 }
 
 func (h socialCreatePostHandler) Execute(ctx context.Context, a store.Approval) (any, string, error) {
-	if h.s.remoteState.social == nil {
+	sm := h.s.socialManager()
+	if sm == nil {
 		return nil, "", errors.New("social manager unavailable")
 	}
 	var in relay.CommunityPostInput
 	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
 		return nil, "", err
 	}
-	post, err := h.s.remoteState.social.CreatePost(ctx, in)
+	post, err := sm.CreatePost(ctx, in)
 	if err != nil {
 		return nil, "", err
 	}
@@ -323,14 +325,15 @@ func (h socialCreateCommentHandler) Validate(_ context.Context, _ store.Topic, r
 }
 
 func (h socialCreateCommentHandler) Execute(ctx context.Context, a store.Approval) (any, string, error) {
-	if h.s.remoteState.social == nil {
+	sm := h.s.socialManager()
+	if sm == nil {
 		return nil, "", errors.New("social manager unavailable")
 	}
 	var in socialCommentApprovalPayload
 	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
 		return nil, "", err
 	}
-	comment, err := h.s.remoteState.social.CreateComment(ctx, in.PostID, in.Body)
+	comment, err := sm.CreateComment(ctx, in.PostID, in.Body)
 	if err != nil {
 		return nil, "", err
 	}
@@ -367,14 +370,15 @@ func (h socialToggleLikeHandler) Validate(_ context.Context, _ store.Topic, raw 
 }
 
 func (h socialToggleLikeHandler) Execute(ctx context.Context, a store.Approval) (any, string, error) {
-	if h.s.remoteState.social == nil {
+	sm := h.s.socialManager()
+	if sm == nil {
 		return nil, "", errors.New("social manager unavailable")
 	}
 	var in socialToggleLikeApprovalPayload
 	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
 		return nil, "", err
 	}
-	liked, count, err := h.s.remoteState.social.ToggleLike(ctx, in.PostID)
+	liked, count, err := sm.ToggleLike(ctx, in.PostID)
 	if err != nil {
 		return nil, "", err
 	}

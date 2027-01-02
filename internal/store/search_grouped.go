@@ -373,7 +373,7 @@ type TopicSpeaker struct {
 }
 
 func (s *Store) listTopicPublicSpeakers(ctx context.Context, topicID string) ([]TopicSpeaker, error) {
-	where, args := s.messageFilterPredicates(ctx, SearchOptions{TopicID: topicID, Channel: "public", SenderType: "agent"}, s.hasAttachmentsCol.Load(), false)
+	where, args := s.messageFilterPredicates(ctx, SearchOptions{TopicID: topicID, Channel: "public", SenderType: "agent"}, s.supportsAttachments(), false)
 	rows, err := s.db.QueryContext(ctx, `SELECT m.agent_id,m.sender_name,MAX(m.seq) FROM messages m WHERE m.agent_id != '' AND `+strings.Join(where, " AND ")+` GROUP BY m.agent_id ORDER BY MAX(m.seq) DESC`, args...)
 	if err != nil {
 		return nil, err

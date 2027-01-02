@@ -25,43 +25,44 @@ func (m *Manager) HandleAgentDeleted(ctx context.Context, deletedID string) erro
 		agents = m.evaluateAgentsReadiness(ctx, agents)
 	}
 
-	var (
-		wasMain        bool
-		newMainID      string
-		changed        bool
-		topicID        string
-		resyncMemories []Memory
-	)
-	if err := m.withLoadedLocked(func() error {
-		wasMain = m.cfg.MainAgentID == deletedID
-		if wasMain {
-			m.clearOrganizeErrorLocked()
-			if picked, ok := pickDefaultMainAgent(agents); ok {
-				newMainID = picked.ID
-			}
-			m.cfg.MainAgentID = newMainID
-			changed = true
-		}
-		if m.clearGreetingForAgentLocked(deletedID) {
-			changed = true
-		}
-
-		replaceSingleWith := ""
-		if wasMain {
-			replaceSingleWith = newMainID
-		}
-		if memChanged, resync := m.removeAgentFromMemoriesLocked(deletedID, replaceSingleWith, true); memChanged {
-			changed = true
-			resyncMemories = resync
-		}
-
-		topicID, _ = m.topicAndMainAgentLocked()
-		if changed {
-			return m.saveAllLocked()
-		}
-		return nil
-	}); err != nil {
+	m.mu.Lock()
+	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
 		return err
+	}
+	wasMain := m.cfg.MainAgentID == deletedID
+	newMainID := ""
+	changed := false
+	if wasMain {
+		m.clearOrganizeErrorLocked()
+		if picked, ok := pickDefaultMainAgent(agents); ok {
+			newMainID = picked.ID
+		}
+		m.cfg.MainAgentID = newMainID
+		changed = true
+	}
+	if m.clearGreetingForAgentLocked(deletedID) {
+		changed = true
+	}
+
+	replaceSingleWith := ""
+	if wasMain {
+		replaceSingleWith = newMainID
+	}
+	var resyncMemories []Memory
+	if memChanged, resync := m.removeAgentFromMemoriesLocked(deletedID, replaceSingleWith, true); memChanged {
+		changed = true
+		resyncMemories = resync
+	}
+
+	topicID, _ := m.topicAndMainAgentLocked()
+	var saveErr error
+	if changed {
+		saveErr = m.saveAllLocked()
+	}
+	m.mu.Unlock()
+	if saveErr != nil {
+		return saveErr
 	}
 
 	if wasMain && newMainID != "" && m.store != nil && topicID != "" {

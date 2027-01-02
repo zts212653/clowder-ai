@@ -329,13 +329,6 @@ func (e *Engine) bumpStopEpochLocked(topicID string) {
 	e.slotCoord.topicStopEpoch[topicID]++
 }
 
-func (e *Engine) interruptQueueLocked(s *agentSlot) {
-	for _, pending := range s.queue {
-		e.finishLocked(pending, store.StatusInterrupted, false)
-	}
-	s.queue = nil
-}
-
 // OnAgentDeleted cancels any active/queued runs for a deleted agent, stops any
 // disabled endless timers, broadcasts updated topic/queue snapshots, and resumes
 // queue draining for remaining agents.
@@ -357,7 +350,7 @@ func (e *Engine) OnAgentDeleted(ctx context.Context, agentID string, cleanup sto
 		if k.agentID != agentID {
 			continue
 		}
-		if s.busy || len(s.queue) > 0 || s.active != nil {
+		if s.busy || s.hasQueued() || s.active != nil {
 			if !seenCanceled[k.topicID] {
 				seenCanceled[k.topicID] = true
 				canceledTopics = append(canceledTopics, k.topicID)

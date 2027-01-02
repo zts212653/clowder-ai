@@ -73,15 +73,16 @@ func (m *Manager) SetGreeting(ctx context.Context, in SetGreetingInput) (Snapsho
 	}
 
 	agentID := strings.TrimSpace(in.AgentID)
-	if err := m.withLoadedLocked(func() error {
-		if agentID == "" {
-			_, mainID := m.topicAndMainAgentLocked()
-			agentID = strings.TrimSpace(mainID)
-		}
-		return nil
-	}); err != nil {
+	m.mu.Lock()
+	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
 		return Snapshot{}, err
 	}
+	if agentID == "" {
+		_, mainID := m.topicAndMainAgentLocked()
+		agentID = strings.TrimSpace(mainID)
+	}
+	m.mu.Unlock()
 
 	agentName := ""
 	if agentID != "" && m.store != nil {
@@ -104,11 +105,16 @@ func (m *Manager) SetGreeting(ctx context.Context, in SetGreetingInput) (Snapsho
 		ExpiresAt: expiresAt.UTC().Truncate(time.Second).Format(time.RFC3339),
 	}
 
-	if err := m.withLoadedLocked(func() error {
-		m.cfg.Greeting = greeting
-		return m.saveConfigLocked()
-	}); err != nil {
+	m.mu.Lock()
+	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
 		return Snapshot{}, err
+	}
+	m.cfg.Greeting = greeting
+	saveErr := m.saveConfigLocked()
+	m.mu.Unlock()
+	if saveErr != nil {
+		return Snapshot{}, saveErr
 	}
 
 	m.publishUpdated(ctx)
@@ -129,16 +135,20 @@ func (m *Manager) ClearGreeting(ctx context.Context) (Snapshot, error) {
 	if _, err := m.EnsureReady(ctx); err != nil {
 		return Snapshot{}, err
 	}
-	var changed bool
-	if err := m.withLoadedLocked(func() error {
-		changed = m.cfg.Greeting != nil
-		m.cfg.Greeting = nil
-		if changed {
-			return m.saveConfigLocked()
-		}
-		return nil
-	}); err != nil {
+	m.mu.Lock()
+	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
 		return Snapshot{}, err
+	}
+	changed := m.cfg.Greeting != nil
+	m.cfg.Greeting = nil
+	var saveErr error
+	if changed {
+		saveErr = m.saveConfigLocked()
+	}
+	m.mu.Unlock()
+	if saveErr != nil {
+		return Snapshot{}, saveErr
 	}
 	if changed {
 		m.publishUpdated(ctx)

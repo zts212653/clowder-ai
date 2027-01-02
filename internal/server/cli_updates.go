@@ -142,8 +142,8 @@ func (s *Server) ensureCLIUpdateMgr() *cliupdate.Manager {
 			OnUpdated: func(_ string) {
 				// Invalidate cached harness versions/models so newly released models show up immediately.
 				s.invalidateHarnessesCache()
-				if s.libraryState.mgr != nil {
-					s.libraryState.mgr.InvalidateTargetCache()
+				if lib := s.loadedLibraryMgr(); lib != nil {
+					lib.InvalidateTargetCache()
 				}
 				s.triggerAsyncHarnessRefresh(true, 15*time.Second)
 			},

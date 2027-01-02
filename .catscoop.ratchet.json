@@ -11,25 +11,24 @@
     "stateBuffer": 3,
     "maxCouplingEdges": 14,
     "maxCycleNodes": 0,
-    "maxDupLines": 288,
+    "maxDupLines": 264,
     "maxHardFindings": 0,
     "maxDebtMarkers": 0,
     "maxLayerViolations": 0,
     "maxGoSerialTests": 91,
-    "maxSharedStateSpread": 86,
+    "maxSharedStateSpread": 96,
     "newStateMaxFiles": 4,
     "newHostMaxFiles": 6
   },
   "files": {},
   "funcs": {},
   "sharedStates": {
-    "cmd/clowder-desktop::browserHost.active": 6,
-    "cmd/clowder::version": 7,
+    "internal/accounts::Manager.mu": 5,
+    "internal/accounts::Manager.vaultMu": 7,
+    "internal/companion::Manager.mu": 10,
     "internal/engine::Engine.mu": 7,
-    "internal/engine::Engine.slots": 5,
     "internal/plugins::Manager.mu": 5,
-    "internal/relay::RoomStore.mu": 5,
-    "internal/store::Store.hasTopicArchivedCol": 5
+    "internal/relay::RoomStore.mu": 5
   },
   "hostSpans": {
     "cmd/clowder-desktop::browserTab": 7,

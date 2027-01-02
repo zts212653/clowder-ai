@@ -88,11 +88,12 @@ func (inst *Instance) beginHandover() (*HandoverHooks, error) {
 		return nil, errors.New("hot handover launcher is not configured")
 	}
 	inst.handoverMu.Lock()
-	defer inst.handoverMu.Unlock()
-	if inst.handoverActive || inst.handedOff.Load() {
+	if inst.handoverActive || inst.HandedOff() {
+		inst.handoverMu.Unlock()
 		return nil, errors.New("hot handover is already in progress")
 	}
 	inst.handoverActive = true
+	inst.handoverMu.Unlock()
 	return hooks, nil
 }
 
@@ -213,7 +214,7 @@ func (inst *Instance) transferListenerToSuccessor(
 func (inst *Instance) abortAfterLostLock(offer *handoff.Offer, bridge *handoff.BridgeServer, cause string) {
 	log.Printf("error: %s: successor still holds server.lock; stopping predecessor (pid %d) to prevent dual-engine split-brain", cause, inst.pid)
 	offer.Withdraw()
-	inst.handedOff.Store(true)
+	inst.markHandedOff()
 	if inst.ln != nil {
 		_ = inst.ln.Close()
 	}
@@ -236,7 +237,7 @@ func (inst *Instance) commitHandoverState(
 	meta handoff.Meta,
 ) server.HandoverResult {
 	offer.Withdraw()
-	inst.handedOff.Store(true)
+	inst.markHandedOff()
 	if inst.ln != nil {
 		_ = inst.ln.Close()
 	}

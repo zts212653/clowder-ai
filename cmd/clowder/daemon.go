@@ -576,8 +576,9 @@ func runStatusCLI(args []string, defaultDB string, out io.Writer) error {
 		if runningVer == "" {
 			runningVer = "unknown"
 		}
-		if runningVer != version {
-			fmt.Fprintf(out, "版本：运行中 %s / 磁盘二进制 %s（可执行 clowder restart 生效）\n", runningVer, version)
+		curVer := currentVersion()
+		if runningVer != curVer {
+			fmt.Fprintf(out, "版本：运行中 %s / 磁盘二进制 %s（可执行 clowder restart 生效）\n", runningVer, curVer)
 		} else {
 			fmt.Fprintf(out, "版本：%s\n", runningVer)
 		}
@@ -590,7 +591,7 @@ func runStatusCLI(args []string, defaultDB string, out io.Writer) error {
 		}
 	} else {
 		fmt.Fprintln(out, "状态：未运行")
-		fmt.Fprintf(out, "版本：%s\n", version)
+		fmt.Fprintf(out, "版本：%s\n", currentVersion())
 	}
 
 	if svcMatches {

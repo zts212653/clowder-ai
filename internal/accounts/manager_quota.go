@@ -33,11 +33,15 @@ type quotaJob struct {
 }
 
 func (m *Manager) SetDirectQuotaObserver(fn func(usage.QuotaCard)) {
-	m.withStateLock(func() { m.directQuotaObserver = fn })
+	m.mu.Lock()
+	m.directQuotaObserver = fn
+	m.mu.Unlock()
 }
 
 func (m *Manager) SetQuotaObserver(fn func(context.Context, []AccountView)) {
-	m.withStateLock(func() { m.quotaObserver = fn })
+	m.mu.Lock()
+	m.quotaObserver = fn
+	m.mu.Unlock()
 }
 
 func (m *Manager) ProbeQuota(ctx context.Context, id string) (AccountView, error) {
@@ -67,57 +71,50 @@ func (m *Manager) probeAccounts(ctx context.Context, ids []string, force bool, t
 
 	var jobs []*quotaJob
 	var waits []*quotaFlight
-	var switchEvents []SwitchEvent
 	var view AccountView
 	var err error
-	var closed bool
-	m.withVaultLock(func() {
-		if m.isClosed() {
-			closed = true
-			return
-		}
-		v := m.readVaultLocked()
-		var live map[string]string
-		var changed bool
-		live, switchEvents, changed = m.applyLiveProbeLocked(&v, results)
-		if changed {
-			_ = m.writeVaultLocked(v)
-		}
-		if m.probeInFlight == nil {
-			m.probeInFlight = make(map[string]*quotaFlight)
-		}
-		for _, id := range ids {
-			i := findAccountIndex(v.Accounts, id, "")
-			if i < 0 {
-				err = fmt.Errorf("未找到账号 %q", id)
-				continue
-			}
-			acc := v.Accounts[i]
-			if f := m.probeInFlight[acc.ID]; f != nil {
-				waits = append(waits, f)
-				continue
-			}
-			active := live[acc.Adapter] == acc.ID
-			if q := m.quotaFor(acc.ID); !force && q.ReadAt != nil && time.Since(*q.ReadAt) < ttl {
-				view = toAccountView(acc, active, q)
-				continue
-			}
-			drv, ok := m.Driver(acc.Adapter)
-			if !ok {
-				err = fmt.Errorf("暂不支持查询 %s 额度", acc.Adapter)
-				continue
-			}
-			f := &quotaFlight{done: make(chan struct{})}
-			m.probeInFlight[acc.ID] = f
-			jobs = append(jobs, &quotaJob{quotaFlight: f, acc: acc, origAuth: cloneRaw(acc.Auth), active: active, drv: drv})
-		}
-		if len(jobs) > 0 {
-			m.bgWG.Add(1)
-		}
-	})
-	if closed {
+	m.vaultMu.Lock()
+	if m.isClosed() {
+		m.vaultMu.Unlock()
 		return AccountView{}, context.Canceled
 	}
+	v := m.readVaultLocked()
+	live, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
+	if changed {
+		_ = m.writeVaultLocked(v)
+	}
+	if m.probeInFlight == nil {
+		m.probeInFlight = make(map[string]*quotaFlight)
+	}
+	for _, id := range ids {
+		i := findAccountIndex(v.Accounts, id, "")
+		if i < 0 {
+			err = fmt.Errorf("未找到账号 %q", id)
+			continue
+		}
+		acc := v.Accounts[i]
+		if f := m.probeInFlight[acc.ID]; f != nil {
+			waits = append(waits, f)
+			continue
+		}
+		active := live[acc.Adapter] == acc.ID
+		if q := m.quotaFor(acc.ID); !force && q.ReadAt != nil && time.Since(*q.ReadAt) < ttl {
+			view = toAccountView(acc, active, q)
+			continue
+		}
+		drv, ok := m.Driver(acc.Adapter)
+		if !ok {
+			err = fmt.Errorf("暂不支持查询 %s 额度", acc.Adapter)
+			continue
+		}
+		f := &quotaFlight{done: make(chan struct{})}
+		m.probeInFlight[acc.ID] = f
+		jobs = append(jobs, &quotaJob{quotaFlight: f, acc: acc, origAuth: cloneRaw(acc.Auth), active: active, drv: drv})
+	}
+	if len(jobs) > 0 {
+		m.bgWG.Add(1)
+	}
+	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 	if len(jobs) > 0 {
 		for _, j := range jobs {
@@ -151,49 +148,44 @@ func (m *Manager) runQuotaJobs(parent context.Context, jobs []*quotaJob) {
 	}
 	wg.Wait()
 
-	var observe func(context.Context, []AccountView)
-	var aborted bool
-	m.withVaultLock(func() {
-		if m.isClosed() || ctx.Err() != nil {
-			abortErr := ctx.Err()
-			if abortErr == nil {
-				abortErr = context.Canceled
-			}
-			for _, j := range jobs {
-				j.err = abortErr
-				delete(m.probeInFlight, j.acc.ID)
-				close(j.done)
-			}
-			aborted = true
-			return
+	m.vaultMu.Lock()
+	if m.isClosed() || ctx.Err() != nil {
+		abortErr := ctx.Err()
+		if abortErr == nil {
+			abortErr = context.Canceled
 		}
-		v := m.readVaultLocked()
-		applied := 0
-		m.withStateLock(func() {
-			for _, j := range jobs {
-				m.applyQuotaJobResultLocked(&v, j)
-				if j.err == nil && !j.stale {
-					applied++
-				}
-			}
-		})
-		var writeErr error
-		if applied > 0 {
-			writeErr = m.writeVaultLocked(v)
+		for _, j := range jobs {
+			j.err = abortErr
+			delete(m.probeInFlight, j.acc.ID)
+			close(j.done)
 		}
-		m.withStateLock(func() {
-			observe = m.quotaObserver
-			for _, j := range jobs {
-				if j.err == nil && !j.stale {
-					j.err = writeErr
-				}
-				delete(m.probeInFlight, j.acc.ID)
-			}
-		})
-	})
-	if aborted {
+		m.vaultMu.Unlock()
 		return
 	}
+	v := m.readVaultLocked()
+	applied := 0
+	m.mu.Lock()
+	for _, j := range jobs {
+		m.applyQuotaJobResultLocked(&v, j)
+		if j.err == nil && !j.stale {
+			applied++
+		}
+	}
+	m.mu.Unlock()
+	var writeErr error
+	if applied > 0 {
+		writeErr = m.writeVaultLocked(v)
+	}
+	m.mu.Lock()
+	observe := m.quotaObserver
+	for _, j := range jobs {
+		if j.err == nil && !j.stale {
+			j.err = writeErr
+		}
+		delete(m.probeInFlight, j.acc.ID)
+	}
+	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	var committed []AccountView
 	for _, j := range jobs {
@@ -333,42 +325,35 @@ func (m *Manager) MaybeAutoSwitchFromAccount(ctx context.Context, adapter, model
 
 	results := m.probeAllDriversLive(ctx)
 
-	var activeID string
-	var activeQuota AccountQuota
-	var switchEvents []SwitchEvent
-	var switchedView *AccountView
-	m.withVaultLock(func() {
-		if m.isClosed() {
-			return
-		}
-		v := m.readVaultLocked()
-		if !v.AutoSwitch[adp] {
-			return
-		}
-		var liveIDs map[string]string
-		var changed bool
-		liveIDs, switchEvents, changed = m.applyLiveProbeLocked(&v, results)
-		if changed {
-			_ = m.writeVaultLocked(v)
-		}
-		activeID = liveIDs[adp]
-		if activeID == "" {
-			return
-		}
-		if failedAccountID != "" && activeID != failedAccountID {
-			current := m.liveViewLocked(v, adp, activeID)
-			switchedView = &current
-			return
-		}
-		activeQuota = m.quotaFor(activeID)
-	})
-	m.notifySwitchEvents(switchEvents)
-	if switchedView != nil {
-		return switchedView, false, true
-	}
-	if activeID == "" {
+	m.vaultMu.Lock()
+	if m.isClosed() {
+		m.vaultMu.Unlock()
 		return nil, false, false
 	}
+	v := m.readVaultLocked()
+	if !v.AutoSwitch[adp] {
+		m.vaultMu.Unlock()
+		return nil, false, false
+	}
+	liveIDs, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
+	if changed {
+		_ = m.writeVaultLocked(v)
+	}
+	activeID := liveIDs[adp]
+	if activeID == "" {
+		m.vaultMu.Unlock()
+		m.notifySwitchEvents(switchEvents)
+		return nil, false, false
+	}
+	if failedAccountID != "" && activeID != failedAccountID {
+		current := m.liveViewLocked(v, adp, activeID)
+		m.vaultMu.Unlock()
+		m.notifySwitchEvents(switchEvents)
+		return &current, false, true
+	}
+	activeQuota := m.quotaFor(activeID)
+	m.vaultMu.Unlock()
+	m.notifySwitchEvents(switchEvents)
 
 	now := time.Now().UTC()
 	if !force {
@@ -518,35 +503,29 @@ func (m *Manager) checkAgentQuotaGroupStatus(adapter, accountID, modelGroup stri
 	}
 
 	v := m.readVault()
-	var closed, autoSwitch bool
-	var liveID string
-	var matching []Account
-	var quotas map[string]AccountQuota
-	m.withStateLock(func() {
-		if m.isClosedLocked() {
-			closed = true
-			return
-		}
-		autoSwitch = v.AutoSwitch[adp]
-		liveID = m.cachedLiveIDLocked(adp)
-		for _, acc := range v.Accounts {
-			if acc.Adapter != adp || isStaleDSHYAMLAccount(acc) {
-				continue
-			}
-			matching = append(matching, acc)
-		}
-		quotas = make(map[string]AccountQuota, len(matching))
-		for _, acc := range matching {
-			if q, ok := m.lookupQuotaLocked(acc.ID); ok {
-				quotas[acc.ID] = q
-			} else if acc.LastQuota != nil {
-				quotas[acc.ID] = *acc.LastQuota
-			}
-		}
-	})
-	if closed {
+	m.mu.Lock()
+	if m.isClosedLocked() {
+		m.mu.Unlock()
 		return AgentQuotaStatus{}
 	}
+	autoSwitch := v.AutoSwitch[adp]
+	liveID := m.cachedLiveIDLocked(adp)
+	var matching []Account
+	for _, acc := range v.Accounts {
+		if acc.Adapter != adp || isStaleDSHYAMLAccount(acc) {
+			continue
+		}
+		matching = append(matching, acc)
+	}
+	quotas := make(map[string]AccountQuota, len(matching))
+	for _, acc := range matching {
+		if q, ok := m.lookupQuotaLocked(acc.ID); ok {
+			quotas[acc.ID] = q
+		} else if acc.LastQuota != nil {
+			quotas[acc.ID] = *acc.LastQuota
+		}
+	}
+	m.mu.Unlock()
 
 	target, ok := selectTargetAccount(matching, accID, liveID)
 	if !ok {
@@ -622,21 +601,19 @@ func (m *Manager) AccountHasAuthoritativeQuota(adapter, accountID string) bool {
 				piAccs = append(piAccs, acc)
 			}
 		}
-		var ultra bool
-		m.withStateLock(func() {
-			target, ok := selectTargetAccount(piAccs, accID, m.cachedLiveIDLocked(AdapterPi))
-			if !ok {
-				return
-			}
-			qPlan := ""
-			if q, exists := m.lookupQuotaLocked(target.ID); exists {
-				qPlan = q.Plan
-			} else if target.LastQuota != nil {
-				qPlan = target.LastQuota.Plan
-			}
-			ultra = IsPiGoogleAIUltraAccount(target.Plan, qPlan, target.User)
-		})
-		return ultra
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		target, ok := selectTargetAccount(piAccs, accID, m.cachedLiveIDLocked(AdapterPi))
+		if !ok {
+			return false
+		}
+		qPlan := ""
+		if q, exists := m.lookupQuotaLocked(target.ID); exists {
+			qPlan = q.Plan
+		} else if target.LastQuota != nil {
+			qPlan = target.LastQuota.Plan
+		}
+		return IsPiGoogleAIUltraAccount(target.Plan, qPlan, target.User)
 	}
 	if m != nil {
 		if drv, ok := m.Driver(adp); ok {

@@ -232,27 +232,27 @@ func normalizeMemorySource(source string) string {
 func (m *Manager) GetMemoryHistory(ctx context.Context, id string) (MemoryHistoryView, error) {
 	_ = ctx
 	id = strings.TrimSpace(id)
-	var out MemoryHistoryView
-	err := m.withLoadedLocked(func() error {
-		for i := range m.memories {
-			if m.memories[i].ID == id {
-				cloned := cloneMemory(m.memories[i])
-				hist := cloned.History
-				if hist == nil {
-					hist = []MemorySnapshot{}
-				}
-				out = MemoryHistoryView{
-					ID:      cloned.ID,
-					Version: cloned.Version,
-					Pinned:  cloned.Pinned,
-					History: hist,
-				}
-				return nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.loadLocked(); err != nil {
+		return MemoryHistoryView{}, err
+	}
+	for i := range m.memories {
+		if m.memories[i].ID == id {
+			cloned := cloneMemory(m.memories[i])
+			hist := cloned.History
+			if hist == nil {
+				hist = []MemorySnapshot{}
 			}
+			return MemoryHistoryView{
+				ID:      cloned.ID,
+				Version: cloned.Version,
+				Pinned:  cloned.Pinned,
+				History: hist,
+			}, nil
 		}
-		return ErrMemoryNotFound
-	})
-	return out, err
+	}
+	return MemoryHistoryView{}, ErrMemoryNotFound
 }
 
 func (m *Manager) findMemoryCheckedLocked(loc i18n.Locale, id string, expectedVersion *int64) (int, Memory, error) {
@@ -285,47 +285,46 @@ func (m *Manager) RestoreMemory(ctx context.Context, id string, in RestoreMemory
 	loc := m.resolvedLocale(ctx)
 	id = strings.TrimSpace(id)
 
-	var cur Memory
-	if err := m.withLocked(func() error {
-		idx, found, err := m.findMemoryCheckedLocked(loc, id, in.ExpectedVersion)
-		if err != nil {
-			return err
-		}
-		cur = found
-		var target *MemorySnapshot
-		for i := range cur.History {
-			if cur.History[i].Version == *in.SnapshotVersion {
-				s := cur.History[i]
-				target = &s
-				break
-			}
-		}
-		if target == nil {
-			return ErrMemorySnapshotNotFound
-		}
-		trimmed := strings.TrimSpace(target.Content)
-		if err := checkMemoryContentLimit(loc, cur.ID, trimmed, clampMaxChars(cur.MaxChars)); err != nil {
-			return err
-		}
-		now := m.nowFn()
-		appendMemorySnapshot(&cur, "before_restore", now)
-		cur.Content = trimmed
-		cur.Sources = dedupeStrings(target.Sources)
-		cur.Source = normalizeMemorySource(target.Source)
-		cur.UpdatedAt = now.UTC().Format(time.RFC3339)
-		cur.Version++
-		normalizeMemory(&cur, idx+1)
-
-		next := cloneMemoriesSlice(m.memories)
-		next[idx] = cur
-		if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
-			return err
-		}
-		m.memories = next
-		return nil
-	}); err != nil {
+	m.mu.Lock()
+	idx, cur, err := m.findMemoryCheckedLocked(loc, id, in.ExpectedVersion)
+	if err != nil {
+		m.mu.Unlock()
 		return Memory{}, err
 	}
+	var target *MemorySnapshot
+	for i := range cur.History {
+		if cur.History[i].Version == *in.SnapshotVersion {
+			s := cur.History[i]
+			target = &s
+			break
+		}
+	}
+	if target == nil {
+		m.mu.Unlock()
+		return Memory{}, ErrMemorySnapshotNotFound
+	}
+	trimmed := strings.TrimSpace(target.Content)
+	if err := checkMemoryContentLimit(loc, cur.ID, trimmed, clampMaxChars(cur.MaxChars)); err != nil {
+		m.mu.Unlock()
+		return Memory{}, err
+	}
+	now := m.nowFn()
+	appendMemorySnapshot(&cur, "before_restore", now)
+	cur.Content = trimmed
+	cur.Sources = dedupeStrings(target.Sources)
+	cur.Source = normalizeMemorySource(target.Source)
+	cur.UpdatedAt = now.UTC().Format(time.RFC3339)
+	cur.Version++
+	normalizeMemory(&cur, idx+1)
+
+	next := cloneMemoriesSlice(m.memories)
+	next[idx] = cur
+	if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
+		m.mu.Unlock()
+		return Memory{}, err
+	}
+	m.memories = next
+	m.mu.Unlock()
 
 	if cur.SyncCLI {
 		m.syncMemoryToLibrary(ctx, cur)

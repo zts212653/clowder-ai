@@ -671,6 +671,8 @@ func (inst *Instance) PredecessorPID() int {
 // HandedOff reports whether this instance has handed off its listening socket to a successor.
 func (inst *Instance) HandedOff() bool { return inst != nil && inst.handedOff.Load() }
 
+func (inst *Instance) markHandedOff() { inst.handedOff.Store(true) }
+
 // Engine returns the underlying Engine (used in tests and host coordination).
 func (inst *Instance) Engine() *engine.Engine { return inst.eng }
 

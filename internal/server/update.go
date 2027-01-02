@@ -251,10 +251,11 @@ func (s *Server) handleSetUpdateChannel(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) activeAppUpdateProvider() (plugins.ActiveAppUpdateProvider, bool) {
-	if s.plugins == nil {
+	pm := s.pluginsManager()
+	if pm == nil {
 		return plugins.ActiveAppUpdateProvider{}, false
 	}
-	return s.plugins.ActiveAppUpdateProvider()
+	return pm.ActiveAppUpdateProvider()
 }
 
 func (s *Server) handleGetUpdateStatus(w http.ResponseWriter, r *http.Request) {

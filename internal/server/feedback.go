@@ -116,10 +116,14 @@ func (s *Server) SetFeedbackDataPath(dataPath string) {
 	s.diagnostics.feedback.mu.Unlock()
 }
 
-func (s *Server) feedbackArtifactPaths() (logPath, recordsPath string) {
+func (s *Server) feedbackDataPath() string {
 	s.diagnostics.feedback.mu.Lock()
-	dataPath := strings.TrimSpace(s.diagnostics.feedback.dataPath)
-	s.diagnostics.feedback.mu.Unlock()
+	defer s.diagnostics.feedback.mu.Unlock()
+	return strings.TrimSpace(s.diagnostics.feedback.dataPath)
+}
+
+func (s *Server) feedbackArtifactPaths() (logPath, recordsPath string) {
+	dataPath := s.feedbackDataPath()
 	if dataPath == "" {
 		return "", ""
 	}
@@ -128,10 +132,11 @@ func (s *Server) feedbackArtifactPaths() (logPath, recordsPath string) {
 }
 
 func (s *Server) activeFeedbackProvider() (plugins.ActiveFeedbackProvider, bool) {
-	if s.plugins == nil {
+	pm := s.pluginsManager()
+	if pm == nil {
 		return plugins.ActiveFeedbackProvider{}, false
 	}
-	return s.plugins.ActiveFeedbackProvider()
+	return pm.ActiveFeedbackProvider()
 }
 
 func defaultFeedbackStatusMeta() feedbackStatusResponse {

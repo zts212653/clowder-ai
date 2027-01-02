@@ -121,6 +121,14 @@ func (e *Engine) beginIngressDelegate(topic string) {
 	e.mu.Unlock()
 }
 
+func (e *Engine) slotLocked(key slotKey) *agentSlot { return e.slots[key] }
+
+func (e *Engine) forEachSlotLocked(fn func(slotKey, *agentSlot)) {
+	for k, s := range e.slots {
+		fn(k, s)
+	}
+}
+
 func (e *Engine) isShuttingDownLocked() bool { return e.handover.shuttingDown }
 
 func (e *Engine) isDrainingLocked() bool { return e.handover.draining }

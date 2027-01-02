@@ -21,37 +21,6 @@ var (
 	acceptsInputRe      = regexp.MustCompile(`(?i)(?:paste\s+(?:the\s+)?(?:authorization\s+)?(?:url|code|redirect|callback|token)|enter\s+(?:the\s+)?(?:authorization\s+)?(?:code|url|token)|if it doesn't connect)`)
 )
 
-func (f *loginFlow) ingestChunk(chunk string) {
-	cleaned := cleanTerminalChunk(chunk)
-	if cleaned == "" {
-		return
-	}
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	f.rawAccum.WriteString(cleaned)
-	full := f.rawAccum.String()
-	if len(full) > loginOutputMaxBytes {
-		full = full[len(full)-loginOutputMaxBytes:]
-	}
-	f.snap.Output = strings.TrimSpace(full)
-
-	parsedURL, parsedCode, acceptsInput := parseLoginOutput(full)
-	if parsedURL != "" && (f.snap.AuthURL == "" || len(parsedURL) > len(f.snap.AuthURL)) {
-		f.snap.AuthURL = parsedURL
-	}
-	if parsedCode != "" {
-		f.snap.UserCode = parsedCode
-	}
-	if acceptsInput {
-		f.snap.AcceptsInput = true
-	}
-	if f.snap.Status == "starting" && (f.snap.AuthURL != "" || f.snap.UserCode != "" || f.snap.Output != "") {
-		f.snap.Status = "waiting"
-	}
-}
-
 const browserShimURLFile = "captured-auth-url.txt"
 
 // syncCapturedShimURL reads URLs recorded by the browser-open shim into a file
@@ -61,10 +30,7 @@ func (f *loginFlow) syncCapturedShimURL() {
 	if f == nil || strings.TrimSpace(f.shimDir) == "" {
 		return
 	}
-	f.mu.Lock()
-	active := f.snap.Status == "starting" || f.snap.Status == "waiting"
-	shimDir := f.shimDir
-	f.mu.Unlock()
+	shimDir, active := f.activeShimDir()
 	if !active {
 		return
 	}
@@ -83,27 +49,6 @@ func (f *loginFlow) syncCapturedShimURL() {
 		return
 	}
 	f.recordInterceptedAuthURL(latest)
-}
-
-func (f *loginFlow) recordInterceptedAuthURL(rawURL string) {
-	u := strings.TrimSpace(rawURL)
-	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		return
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.recordInterceptedAuthURLLocked(u)
-}
-
-func (f *loginFlow) recordInterceptedAuthURLLocked(u string) {
-	f.shimIntercepted = true
-	f.snap.BrowserLaunched = false
-	if f.snap.AuthURL == "" || len(u) > len(f.snap.AuthURL) {
-		f.snap.AuthURL = u
-	}
-	if f.snap.Status == "starting" {
-		f.snap.Status = "waiting"
-	}
 }
 
 // createBrowserInterceptShim creates a temporary directory with a browser-open shim

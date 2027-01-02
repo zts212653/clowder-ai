@@ -209,6 +209,30 @@ func syncInitialDesktopLocale(backendURL string) {
 	}
 }
 
+func (s *desktopShell) isQuitting() bool {
+	return s != nil && s.quitting.Load()
+}
+
+func (s *desktopShell) markQuitting() {
+	if s != nil {
+		s.quitting.Store(true)
+	}
+}
+
+func (s *desktopShell) quittingFlag() *atomic.Bool {
+	return &s.quitting
+}
+
+func (s *desktopShell) setKeepBackendOnQuit(keep bool) {
+	if s != nil {
+		s.keepBackendOnQuit.Store(keep)
+	}
+}
+
+func (s *desktopShell) keepBackendOnQuitFlag() *atomic.Bool {
+	return &s.keepBackendOnQuit
+}
+
 func (s *desktopShell) stopWatchdog() {
 	s.stopWatchdogOnce.Do(func() {
 		close(s.watchdogStop)

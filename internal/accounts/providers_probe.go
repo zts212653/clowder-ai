@@ -74,20 +74,19 @@ func (m *Manager) probeProviderKey(ctx context.Context, providerID, keyID string
 	}
 
 	v = m.readVault()
-	var probes map[string]APIProviderKeyProbe
+	m.mu.Lock()
+	if !boundGo {
+		m.providerProbes[providerKeyProbeCacheKey(providerID, keyID)] = probe
+	}
+	probes := maps.Clone(m.providerProbes)
+	m.mu.Unlock()
 	var latest APIProvider
-	m.withStateLock(func() {
-		if !boundGo {
-			m.providerProbes[providerKeyProbeCacheKey(providerID, keyID)] = probe
+	for _, p := range v.Providers {
+		if p.ID == providerID {
+			latest = p
+			break
 		}
-		probes = maps.Clone(m.providerProbes)
-		for _, p := range v.Providers {
-			if p.ID == providerID {
-				latest = p
-				break
-			}
-		}
-	})
+	}
 
 	return m.toProviderView(latest, probes), nil
 }
@@ -97,52 +96,45 @@ func (m *Manager) probeGoKey(ctx context.Context, p APIProvider, k APIProviderKe
 		return APIProviderKeyProbe{}, err
 	}
 	cacheKey := providerKeyProbeCacheKey(p.ID, k.ID)
-	var f *goKeyFlight
-	var closed bool
-	m.withStateLock(func() {
-		if m.isClosedLocked() {
-			closed = true
-			return
-		}
-		f = m.goKeyFlights[cacheKey]
-		if f == nil {
-			if m.goKeyFlights == nil {
-				m.goKeyFlights = make(map[string]*goKeyFlight)
-			}
-			f = &goKeyFlight{done: make(chan struct{})}
-			m.goKeyFlights[cacheKey] = f
-			m.bgWG.Add(1)
-			go func() {
-				defer m.bgWG.Done()
-				probe := m.probeProviderKeyHTTP(m.backgroundCtx(), p, k.APIKey)
-				var notify func(usage.QuotaCard)
-				var isClose bool
-				m.withStateLock(func() {
-					// Both entry points publish this same result. A failed attempt has no new reading.
-					if prev := m.providerProbes[cacheKey]; probe.Error != "" && len(prev.Windows) > 0 {
-						probe.Windows = prev.Windows
-						probe.ReadAt = prev.ReadAt
-					}
-					f.probe = probe
-					isClose = m.isClosedLocked()
-					if !isClose {
-						m.providerProbes[cacheKey] = probe
-					}
-					notify = m.directQuotaObserver
-					delete(m.goKeyFlights, cacheKey)
-				})
-				if fromSettings && notify != nil && !isClose && m.backgroundCtx().Err() == nil {
-					if active, base := m.ActiveAPIProviderKey(p.Preset); active == k.APIKey && usage.IsOpenCodeGoURL(base) {
-						notify(goKeyCard(probe))
-					}
-				}
-				close(f.done)
-			}()
-		}
-	})
-	if closed {
+	m.mu.Lock()
+	if m.isClosedLocked() {
+		m.mu.Unlock()
 		return APIProviderKeyProbe{}, context.Canceled
 	}
+	f := m.goKeyFlights[cacheKey]
+	if f == nil {
+		if m.goKeyFlights == nil {
+			m.goKeyFlights = make(map[string]*goKeyFlight)
+		}
+		f = &goKeyFlight{done: make(chan struct{})}
+		m.goKeyFlights[cacheKey] = f
+		m.bgWG.Add(1)
+		go func() {
+			defer m.bgWG.Done()
+			probe := m.probeProviderKeyHTTP(m.backgroundCtx(), p, k.APIKey)
+			m.mu.Lock()
+			// Both entry points publish this same result. A failed attempt has no new reading.
+			if prev := m.providerProbes[cacheKey]; probe.Error != "" && len(prev.Windows) > 0 {
+				probe.Windows = prev.Windows
+				probe.ReadAt = prev.ReadAt
+			}
+			f.probe = probe
+			isClose := m.isClosedLocked()
+			if !isClose {
+				m.providerProbes[cacheKey] = probe
+			}
+			notify := m.directQuotaObserver
+			delete(m.goKeyFlights, cacheKey)
+			m.mu.Unlock()
+			if fromSettings && notify != nil && !isClose && m.backgroundCtx().Err() == nil {
+				if active, base := m.ActiveAPIProviderKey(p.Preset); active == k.APIKey && usage.IsOpenCodeGoURL(base) {
+					notify(goKeyCard(probe))
+				}
+			}
+			close(f.done)
+		}()
+	}
+	m.mu.Unlock()
 	select {
 	case <-ctx.Done():
 		return APIProviderKeyProbe{}, ctx.Err()
@@ -360,7 +352,9 @@ func (m *Manager) probeGenericModelsHTTP(reqCtx context.Context, prov APIProvide
 }
 
 func (m *Manager) forgetProviderProbe(providerID, keyID string) {
-	m.withStateLock(func() { delete(m.providerProbes, providerKeyProbeCacheKey(providerID, keyID)) })
+	m.mu.Lock()
+	delete(m.providerProbes, providerKeyProbeCacheKey(providerID, keyID))
+	m.mu.Unlock()
 }
 
 func (m *Manager) cloneProviderProbesLocked() map[string]APIProviderKeyProbe {
@@ -368,7 +362,8 @@ func (m *Manager) cloneProviderProbesLocked() map[string]APIProviderKeyProbe {
 }
 
 func (m *Manager) providerProbesSnapshot() map[string]APIProviderKeyProbe {
-	var out map[string]APIProviderKeyProbe
-	m.withStateLock(func() { out = m.cloneProviderProbesLocked() })
+	m.mu.Lock()
+	out := m.cloneProviderProbesLocked()
+	m.mu.Unlock()
 	return out
 }

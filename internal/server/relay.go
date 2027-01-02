@@ -49,10 +49,11 @@ func (s *Server) SetRelayManager(mgr *relay.Manager) {
 }
 
 func (s *Server) currentHostRelayPolicy() relay.Policy {
-	if s.plugins == nil {
+	pm := s.pluginsManager()
+	if pm == nil {
 		return relay.Policy{}
 	}
-	hp := s.plugins.EffectiveHostRelayPolicy()
+	hp := pm.EffectiveHostRelayPolicy()
 	p := relay.Policy{
 		DisableRemoteDevices:    hp.DisableRemoteDevices,
 		DisablePublicRelay:      hp.DisablePublicRelay,
@@ -84,10 +85,11 @@ func (s *Server) resetDefaultRelayProbe() {
 }
 
 func (s *Server) ensureDefaultRelayProbe() {
-	if s.plugins == nil {
+	pm := s.pluginsManager()
+	if pm == nil {
 		return
 	}
-	hp := s.plugins.EffectiveHostRelayPolicy()
+	hp := pm.EffectiveHostRelayPolicy()
 	normURL := ""
 	if hp.DisableWhenUnreachable {
 		normURL = relay.NormalizeRelayHTTPBase(hp.DefaultRelayURL)

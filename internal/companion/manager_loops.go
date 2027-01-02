@@ -68,11 +68,16 @@ func (m *Manager) CreateLoop(ctx context.Context, in CreateLoopInput) (OpenLoop,
 		CreatedAt:        nowStr,
 		UpdatedAt:        nowStr,
 	}
-	if err := m.withLoadedLocked(func() error {
-		m.loops = append([]OpenLoop{lp}, m.loops...)
-		m.recordRunLoopAddedLocked()
-		return m.saveLoopsLocked()
-	}); err != nil {
+	m.mu.Lock()
+	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
+		return OpenLoop{}, err
+	}
+	m.loops = append([]OpenLoop{lp}, m.loops...)
+	m.recordRunLoopAddedLocked()
+	err := m.saveLoopsLocked()
+	m.mu.Unlock()
+	if err != nil {
 		return OpenLoop{}, err
 	}
 	m.publishUpdated(ctx)
@@ -111,22 +116,28 @@ func (m *Manager) UpdateLoop(ctx context.Context, id string, in UpdateLoopInput)
 	id = strings.TrimSpace(id)
 	resolvedTopicTitle, hasResolvedTopicTitle := m.resolveLoopSourceTopicTitle(ctx, in)
 
-	var lp OpenLoop
-	if err := m.withLoadedLocked(func() error {
-		idx := findLoopIndex(m.loops, id)
-		if idx < 0 {
-			return ErrLoopNotFound
-		}
-		lp = m.loops[idx]
-		prevStatus := lp.Status
-		now := m.nowFn()
-		if err := applyLoopUpdate(&lp, in, now, resolvedTopicTitle, hasResolvedTopicTitle); err != nil {
-			return err
-		}
-		m.loops[idx] = lp
-		m.recordLoopRunChangeLocked(lp, prevStatus)
-		return m.saveLoopsLocked()
-	}); err != nil {
+	m.mu.Lock()
+	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
+		return OpenLoop{}, err
+	}
+	idx := findLoopIndex(m.loops, id)
+	if idx < 0 {
+		m.mu.Unlock()
+		return OpenLoop{}, ErrLoopNotFound
+	}
+	lp := m.loops[idx]
+	prevStatus := lp.Status
+	now := m.nowFn()
+	if err := applyLoopUpdate(&lp, in, now, resolvedTopicTitle, hasResolvedTopicTitle); err != nil {
+		m.mu.Unlock()
+		return OpenLoop{}, err
+	}
+	m.loops[idx] = lp
+	m.recordLoopRunChangeLocked(lp, prevStatus)
+	err := m.saveLoopsLocked()
+	m.mu.Unlock()
+	if err != nil {
 		return OpenLoop{}, err
 	}
 	m.publishUpdated(ctx)
@@ -222,14 +233,20 @@ func (m *Manager) cloneLoopsLocked() []OpenLoop {
 // DeleteLoop removes an open loop.
 func (m *Manager) DeleteLoop(ctx context.Context, id string) error {
 	id = strings.TrimSpace(id)
-	if err := m.withLoadedLocked(func() error {
-		idx := findLoopIndex(m.loops, id)
-		if idx < 0 {
-			return ErrLoopNotFound
-		}
-		m.loops = slices.Delete(m.loops, idx, idx+1)
-		return m.saveLoopsLocked()
-	}); err != nil {
+	m.mu.Lock()
+	if err := m.loadLocked(); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	idx := findLoopIndex(m.loops, id)
+	if idx < 0 {
+		m.mu.Unlock()
+		return ErrLoopNotFound
+	}
+	m.loops = slices.Delete(m.loops, idx, idx+1)
+	err := m.saveLoopsLocked()
+	m.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	m.publishUpdated(ctx)

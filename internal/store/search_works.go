@@ -26,7 +26,7 @@ func (s *Store) searchWorks(ctx context.Context, terms []string, opts SearchOpti
 	if limit <= 0 {
 		limit = 5
 	}
-	hasArchived := s.hasTopicArchivedCol.Load()
+	hasArchived := s.supportsTopicArchived()
 	var where []string
 	var args []any
 	for _, term := range terms {

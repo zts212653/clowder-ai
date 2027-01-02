@@ -122,7 +122,7 @@ func watchStartupUIReady(
 }
 
 func (s *desktopShell) showMainWindow() {
-	if s.quitting.Load() {
+	if s.isQuitting() {
 		return
 	}
 	s.uiMu.Lock()
@@ -161,7 +161,7 @@ func (s *desktopShell) createApplication(safeNotifier *safeNotificationService, 
 	var onError func(error)
 	if runtime.GOOS == "windows" {
 		onError = func(err error) {
-			errCtx := desktopErrorContext{quitting: s.quitting.Load(), uiReady: s.uiReady.Load()}
+			errCtx := desktopErrorContext{quitting: s.isQuitting(), uiReady: s.uiReady.Load()}
 			handleDesktopError(err, errCtx, s.currentBackendURL, cleanupDesktop)
 		}
 	}
@@ -200,11 +200,11 @@ func (s *desktopShell) shouldQuit() bool {
 	s.uiMu.Lock()
 	ctrl := s.sysCtrl
 	s.uiMu.Unlock()
-	if !s.quitting.Load() && ctrl != nil {
+	if !s.isQuitting() && ctrl != nil {
 		go ctrl.RequestQuit()
 		return false
 	}
-	s.quitting.Store(true)
+	s.markQuitting()
 	return true
 }
 
@@ -227,7 +227,7 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 		br.SetUIReadyHandler(func() { s.markUIReady(backendURL, startedAt) })
 	}
 	newWin := app.Window.NewWithOptions(winOpts)
-	reveal, hide, trayHidden := bindPlacement(app, newWin, s.dataPath+".window.json", winOpts, s.startHidden, &s.quitting)
+	reveal, hide, trayHidden := bindPlacement(app, newWin, s.dataPath+".window.json", winOpts, s.startHidden, s.quittingFlag())
 	fallback, stopFallback := context.WithCancel(context.Background())
 	app.OnShutdown(stopFallback)
 	autoShow := func() { stopFallback(); reveal(false) }
@@ -239,7 +239,7 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 			}
 		})
 	}
-	watchStartupUIReady(s.startHidden, defaultStartupUIReadyTimeout, s.watchdogStop, &s.quitting, &s.uiReady, &s.navCompleted, func(navDone bool) {
+	watchStartupUIReady(s.startHidden, defaultStartupUIReadyTimeout, s.watchdogStop, s.quittingFlag(), &s.uiReady, &s.navCompleted, func(navDone bool) {
 		applog.Warn("desktop", "ui.ready_timeout", "url", s.resolvedBackendURL(backendURL), "navCompleted", navDone, "timeout", defaultStartupUIReadyTimeout.String())
 	})
 	s.uiMu.Lock()
@@ -264,7 +264,7 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 	// instead of hiding the window into an unreachable background process.
 	newWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		handleMainWindowClosing(
-			s.quitting.Load(),
+			s.isQuitting(),
 			s.canHideToTray(),
 			hide,
 			e.Cancel,
@@ -357,7 +357,7 @@ func (s *desktopShell) requestWindowCloseQuit() {
 		go sysCtrl.RequestQuit()
 		return
 	}
-	s.quitting.Store(true)
+	s.markQuitting()
 	if a != nil {
 		application.InvokeAsync(func() { a.Quit() })
 	}
@@ -470,7 +470,7 @@ func (s *desktopShell) buildTrayMenu(
 			deskUpdater.OnMenuClick()
 		}
 	})
-	deskUpdater = newDesktopUpdater(app, mainWin, backend.URL, backend.Attached, &s.quitting, &s.keepBackendOnQuit, updateItem, version)
+	deskUpdater = newDesktopUpdater(app, mainWin, backend.URL, backend.Attached, s.quittingFlag(), s.keepBackendOnQuitFlag(), updateItem, version)
 	deskUpdater.revealWindow = s.showMainWindow
 	deskUpdater.trayHidden = s.trayHidden
 	deskUpdater.SetBuildDate(buildDate)
@@ -522,7 +522,7 @@ func (s *desktopShell) buildTrayMenu(
 			go sysCtrl.RequestQuit()
 			return
 		}
-		s.quitting.Store(true)
+		s.markQuitting()
 		app.Quit()
 	})
 	tray.SetMenu(trayMenu)

@@ -214,24 +214,6 @@ func NewManager(vaultPath string) *Manager {
 	return m
 }
 
-func (m *Manager) withVaultLock(fn func()) {
-	m.vaultMu.Lock()
-	defer m.vaultMu.Unlock()
-	fn()
-}
-
-func (m *Manager) withVaultLockErr(fn func() error) error {
-	m.vaultMu.Lock()
-	defer m.vaultMu.Unlock()
-	return fn()
-}
-
-func (m *Manager) withStateLock(fn func()) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	fn()
-}
-
 func (m *Manager) isClosed() bool {
 	m.mu.Lock()
 	closed := m.closed
