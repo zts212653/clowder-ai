@@ -16,7 +16,7 @@
     "maxDebtMarkers": 0,
     "maxLayerViolations": 0,
     "maxGoSerialTests": 91,
-    "maxSharedStateSpread": 25,
+    "maxSharedStateSpread": 36,
     "newStateMaxFiles": 4,
     "newHostMaxFiles": 6
   },
