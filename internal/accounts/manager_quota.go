@@ -300,20 +300,33 @@ func (m *Manager) ProbeAll(ctx context.Context) ListSnapshot {
 // model group (e.g. Antigravity Gemini vs Claude/GPT) and allowing reactive mid-turn 429 failures
 // (force=true) to bypass the 2-minute quota cache TTL.
 func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHint string, force bool) (switchedTo *AccountView, switched bool) {
+	active, switched, _ := m.MaybeAutoSwitchFromAccount(ctx, adapter, modelHint, "", force)
+	return active, switched
+}
+
+func (m *Manager) liveViewLocked(v VaultFile, adapter, id string) AccountView {
+	if i := findAccountIndex(v.Accounts, id, adapter); id != "" && i >= 0 {
+		return toAccountView(v.Accounts[i], true, m.quotas[id])
+	}
+	return AccountView{}
+}
+
+// MaybeAutoSwitchFromAccount ignores late failures from an account already switched away.
+func (m *Manager) MaybeAutoSwitchFromAccount(ctx context.Context, adapter, modelHint, failedAccountID string, force bool) (active *AccountView, switched, alreadySwitched bool) {
 	adp := strings.ToLower(strings.TrimSpace(adapter))
 	if _, ok := m.Driver(adp); !ok {
-		return nil, false
+		return nil, false, false
 	}
 	effectiveModel := ResolveQuotaModel(adp, modelHint)
 
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		return nil, false
+		return nil, false, false
 	}
 	m.mu.Unlock()
 	if !m.readVault().AutoSwitch[adp] {
-		return nil, false
+		return nil, false, false
 	}
 
 	results := m.probeAllDriversLive(ctx)
@@ -321,12 +334,12 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 	m.vaultMu.Lock()
 	if m.closed {
 		m.vaultMu.Unlock()
-		return nil, false
+		return nil, false, false
 	}
 	v := m.readVaultLocked()
 	if !v.AutoSwitch[adp] {
 		m.vaultMu.Unlock()
-		return nil, false
+		return nil, false, false
 	}
 	liveIDs, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
 	if changed {
@@ -336,7 +349,13 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 	if activeID == "" {
 		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
-		return nil, false
+		return nil, false, false
+	}
+	if failedAccountID != "" && activeID != failedAccountID {
+		current := m.liveViewLocked(v, adp, activeID)
+		m.vaultMu.Unlock()
+		m.notifySwitchEvents(switchEvents)
+		return &current, false, true
 	}
 	activeQuota := m.quotas[activeID]
 	m.vaultMu.Unlock()
@@ -350,7 +369,7 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 			}
 		}
 		if !isQuotaExhaustedForModel(activeQuota, now, effectiveModel) {
-			return nil, false
+			return nil, false, false
 		}
 	} else {
 		_, _ = m.ProbeQuota(ctx, activeID)
@@ -371,6 +390,9 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 	var earliest time.Time
 	now = time.Now()
 	for _, c := range m.Snapshot().Accounts {
+		if c.Adapter == adp && c.Active && c.ID != activeID {
+			return &c, false, true
+		}
 		q := c.Quota
 		if c.Adapter != adp || c.ID == activeID || !c.InPool || c.Lapsed != "" || q == nil || q.Error != "" || isQuotaExhaustedForModel(*q, now, effectiveModel) {
 			continue
@@ -397,12 +419,15 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 		return b.Sub(earliest) > time.Hour && a.Before(b)
 	})
 	for _, c := range choices {
-		if target, err := m.Switch(ctx, c.id); err == nil {
+		if target, changed, err := m.switchAccount(ctx, c.id, activeID); err == nil {
+			if changed {
+				return &target, false, true
+			}
 			applog.Warn("accounts", "autoswitch.ok", "adapter", adp, "from", applog.ShortID(activeID), "to", target.Alias)
-			return &target, true
+			return &target, true, false
 		}
 	}
-	return nil, false
+	return nil, false, false
 }
 
 // AgentQuotaStatus summarizes cached quota exhaustion for one agent without performing network I/O.

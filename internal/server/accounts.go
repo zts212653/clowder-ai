@@ -162,7 +162,8 @@ func followsCodexProvider(agent store.Agent) bool {
 	return ok
 }
 
-func (s *Server) handleSingleRouteQuotaExhausted(ctx context.Context, mgr *accounts.Manager, agent store.Agent) (engine.TurnAccountBinding, bool) {
+func (s *Server) handleSingleRouteQuotaExhausted(ctx context.Context, mgr *accounts.Manager, req engine.TurnBindingRequest) (engine.TurnAccountBinding, bool) {
+	agent := req.Agent
 	if mgr == nil {
 		return engine.TurnAccountBinding{}, false
 	}
@@ -170,9 +171,12 @@ func (s *Server) handleSingleRouteQuotaExhausted(ctx context.Context, mgr *accou
 	if strings.TrimSpace(agent.AccountID) != "" || followsCodexProvider(agent) {
 		return engine.TurnAccountBinding{}, false
 	}
-	switched, ok := mgr.MaybeAutoSwitchForModel(ctx, agent.Adapter, s.resolveAgentQuotaModel(agent), true)
-	if !ok || switched == nil {
+	switched, ok, already := mgr.MaybeAutoSwitchFromAccount(ctx, agent.Adapter, s.resolveAgentQuotaModel(agent), req.FailedAccountID, true)
+	if (!ok && !already) || switched == nil || switched.ID == "" {
 		return engine.TurnAccountBinding{}, false
+	}
+	if req.MidTurn {
+		return engine.TurnAccountBinding{AccountID: switched.ID, AccountLabel: switched.Alias, SwitchedWithoutReplay: true}, true
 	}
 	binding, _ := prepareUnboundRuntimeOrLabel(ctx, mgr, agent, switched.ID, switched.Alias, true, true)
 	return binding, true

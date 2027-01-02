@@ -82,6 +82,9 @@ type TurnBindingRequest struct {
 	ErrorKind    RuntimeErrorKind
 	ErrorSummary string
 	ErrorText    string
+
+	FailedAccountID string
+	MidTurn         bool
 }
 
 type TurnAccountBinding struct {
@@ -93,6 +96,8 @@ type TurnAccountBinding struct {
 	StripEnv     []string
 	ResetSession bool
 	Cleanup      func()
+
+	SwitchedWithoutReplay bool
 }
 
 type engineCLIEnv struct {

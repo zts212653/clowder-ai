@@ -270,6 +270,32 @@ func TestImportFromMagpieAndQuotaAutoSwitch(t *testing.T) {
 		t.Fatalf("expected auto-switch to b@example.com, got ok=%v switched=%+v", ok, switched)
 	}
 
+	old, err := m.Switch(ctx, "a@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan bool, 8)
+	fail := func() {
+		active, changed, already := m.MaybeAutoSwitchFromAccount(ctx, AdapterCodex, "", old.ID, true)
+		if active == nil || active.ID != switched.ID || changed == already {
+			t.Errorf("unexpected switch: active=%v changed=%v already=%v", active, changed, already)
+		}
+		results <- changed
+	}
+	for range cap(results) {
+		go fail()
+	}
+	n := 0
+	for range cap(results) {
+		if <-results {
+			n++
+		}
+	}
+	fail()
+	if n != 1 || <-results {
+		t.Fatalf("expected exactly one switch, got %d concurrent switches", n)
+	}
+
 	// Verify BestCodexAuth returns the newly active account B.
 	tok, _, email, has := m.BestCodexAuth(ctx)
 	if !has || tok != "tok-b" || email != "b@example.com" {

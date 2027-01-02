@@ -396,6 +396,55 @@ func TestQuotaHistorySSEAndDefaults(t *testing.T) {
 }
 
 func TestAccountQuotaSharedAcrossEndpoints(t *testing.T) {
+	t.Run("background quota recovery", func(t *testing.T) {
+		tmp := isolateAccountsTestEnv(t)
+		const adp = "quota-test"
+		runtime.RegisterPluginSpecs([]runtime.AdapterSpec{{ID: adp}})
+		defer runtime.RegisterPluginSpecs(nil)
+		driver := accounts.NewPluginDriver(accounts.PluginDriverConfig{
+			ID: adp, AccountKind: "account", SupportsQuota: true, SupportsAutoSwitch: true,
+			ReadLiveHook: func(context.Context, string) ([]accounts.Account, string, bool) {
+				return []accounts.Account{{ID: "a", User: "a", InPool: true, Auth: json.RawMessage("{}")}, {ID: "b", User: "b", InPool: true, Auth: json.RawMessage("{}")}}, "a", true
+			},
+			ProbeQuotaHook: func(_ context.Context, _ accounts.Account, active bool, now time.Time) (accounts.AccountQuota, bool, bool) {
+				return accounts.AccountQuota{ReadAt: &now, Held: active, Windows: []accounts.QuotaWindow{{Name: "weekly", UsedPercent: 10}}}, false, true
+			},
+		})
+		accounts.RegisterPluginDrivers([]accounts.AccountDriver{driver})
+		defer accounts.RegisterPluginDrivers(nil)
+		m := newTestAccountsManager(filepath.Join(tmp, "accounts.json"))
+		defer m.Close()
+		if _, err := m.SetAutoSwitch(adp, true); err != nil {
+			t.Fatal(err)
+		}
+		s := &Server{}
+		s.accounts.Store(m)
+		a := store.Agent{ID: "test", Adapter: adp, Available: true}
+		s.ReportAgentQuotaExhausted(a, "quota")
+		done := make(chan int, 2)
+		m.SetQuotaObserver(func(ctx context.Context, views []accounts.AccountView) {
+			s.ReconcileQuotaObserverUpdates(ctx, views)
+			done <- len(views)
+		})
+		qs := usage.NewQuotaService(nil)
+		defer qs.Close()
+		qs.SetAccountQuotaSource(accountQuotaSource{m})
+		for _, force := range []bool{false, true} {
+			qs.TriggerBackgroundRefresh(adp, force)
+			select {
+			case n := <-done:
+				if (n == 2) != force || s.EvaluateAgentsReadiness(t.Context(), []store.Agent{a})[0].QuotaExhausted == force {
+					t.Fatalf("force=%v probed=%d", force, n)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("no quota refresh")
+			}
+		}
+		a.AccountID = "a"
+		if _, ok := s.handleTurnQuotaExhausted(t.Context(), m, engine.TurnBindingRequest{Agent: a, ErrorKind: engine.ErrorKindQuotaExhausted, MidTurn: true, FailedAccountID: "b"}); ok {
+			t.Fatal("pinned account switched")
+		}
+	})
 	tmp := t.TempDir()
 	for _, key := range []string{"HOME", "USERPROFILE", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
 		t.Setenv(key, tmp)

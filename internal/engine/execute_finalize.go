@@ -153,7 +153,7 @@ func (tr *turnRunner) handleNonCompleteFinalStatus(msg store.Message, sig turnSl
 	}
 	// Failure bubbles directly to human ("出错了").
 	if msg.Status == store.StatusError {
-		errNote := formatTopicErrorNote(tr.agent.DisplayName, tr.errPhase, tr.finalCls, tr.errText, totalRetries)
+		errNote := tr.topicErrorNote(totalRetries)
 		e.updateTopicStatus(task.topicID, store.TopicError, errNote)
 		if tr.finalCls.Kind == ErrorKindAuth {
 			e.broker.Publish(task.topicID, SSEEvent{
@@ -478,10 +478,10 @@ func (tr *turnRunner) applyFinalStatus(
 		)
 	case tr.errText != "":
 		msg.Status = store.StatusError
-		msg.ErrorText = formatErrorForUser(tr.finalCls, tr.errText, totalRetries)
+		msg.ErrorText = tr.formattedTurnError(totalRetries)
 		if tr.finalCls.Kind == ErrorKindAuth {
 			tr.e.notifyAuthFailure(tr.agent, tr.finalCls.Summary)
-		} else if tr.finalCls.Kind == ErrorKindQuotaExhausted {
+		} else if tr.finalCls.Kind == ErrorKindQuotaExhausted && tr.quotaSwitchNotice == "" {
 			tr.e.notifyQuotaExhausted(tr.agent, tr.errText)
 		}
 		applog.Error("engine", "turn.fail",
@@ -575,7 +575,7 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 		return
 	}
 
-	if tr.finalCls.Kind == ErrorKindContextOverflow {
+	if tr.finalCls.Kind == ErrorKindContextOverflow || tr.quotaSwitchNotice != "" {
 		tr.clearSessionBinding()
 		return
 	}

@@ -316,7 +316,7 @@ func (s *Server) handleTurnQuotaExhausted(ctx context.Context, mgr *accounts.Man
 		if req.ErrorKind != engine.ErrorKindQuotaExhausted || len(req.TriedIndices) > 1 {
 			return engine.TurnAccountBinding{}, false
 		}
-		return s.handleSingleRouteQuotaExhausted(ctx, mgr, req.Agent)
+		return s.handleSingleRouteQuotaExhausted(ctx, mgr, req)
 	}
 
 	tried := make(map[int]bool, len(req.TriedIndices)+1)
