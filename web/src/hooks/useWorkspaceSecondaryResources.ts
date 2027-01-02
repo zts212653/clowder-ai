@@ -18,6 +18,8 @@ export function useWorkspaceSecondaryResources(
   setActiveWorkId: React.Dispatch<React.SetStateAction<string | null>>,
 ) {
   const [works, setWorks] = useState<Work[]>([]);
+  const worksLoadedRef = useRef(false);
+  const worksInFlightRef = useRef<Promise<void> | null>(null);
   const [{ pending: pendingApprovals, handled: handledApprovals }, setInboxApprovals] =
     useState<InboxApprovalsState>({ pending: [], handled: [] });
   const pendingApprovalsRef = useRef<Approval[]>(pendingApprovals);
@@ -30,8 +32,22 @@ export function useWorkspaceSecondaryResources(
   const [schedulesRevision, setSchedulesRevision] = useState(0);
 
   const refreshWorks = useCallback(async () => {
-    setWorks((await api.listWorks()).works ?? []);
+    const p = api.listWorks().then((res) => {
+      worksLoadedRef.current = true;
+      setWorks(res.works ?? []);
+    });
+    worksInFlightRef.current = p;
+    try {
+      await p;
+    } finally {
+      if (worksInFlightRef.current === p) worksInFlightRef.current = null;
+    }
   }, []);
+
+  const ensureWorksLoaded = useCallback(() => {
+    if (worksLoadedRef.current || worksInFlightRef.current) return;
+    void refreshWorks().catch(() => {});
+  }, [refreshWorks]);
 
   const refreshSchedules = useCallback(async () => {
     try {
@@ -43,15 +59,20 @@ export function useWorkspaceSecondaryResources(
     }
   }, []);
 
-  const refreshInbox = useCallback(async () => {
+  const refreshInbox = useCallback(async (opts?: { pendingOnly?: boolean }) => {
     const buffered: Approval[] = [];
     inFlightInboxRef.current = buffered;
+    const pendingOnly = Boolean(opts?.pendingOnly);
     try {
-      const snap = await api.getInbox();
+      const snap = await api.getInbox(pendingOnly ? { pendingOnly: true } : undefined);
       if (inFlightInboxRef.current !== buffered) return;
       inFlightInboxRef.current = null;
-      setInboxApprovals(
-        reconcileInboxApprovals(snap.pendingApprovals ?? [], snap.handledApprovals ?? [], buffered),
+      setInboxApprovals((prev) =>
+        reconcileInboxApprovals(
+          snap.pendingApprovals ?? [],
+          pendingOnly ? prev.handled : (snap.handledApprovals ?? []),
+          buffered,
+        ),
       );
     } catch {
       if (inFlightInboxRef.current === buffered) inFlightInboxRef.current = null;
@@ -95,7 +116,7 @@ export function useWorkspaceSecondaryResources(
   const activeScheduleTopicIds = useMemo(() => collectActiveScheduleTopicIds(schedules), [schedules]);
 
   return {
-    works, refreshWorks, upsertWork, removeWork,
+    works, worksLoadedRef, refreshWorks, ensureWorksLoaded, upsertWork, removeWork,
     pendingApprovals, pendingApprovalsRef, handledApprovals, refreshInbox, upsertApproval, removeTopicApprovals,
     schedules, schedulesRef, paseoAvailable, schedulesRevision, setSchedulesRevision,
     refreshSchedules, schedulesActiveCount, schedulesRunning, schedulesErrorCount, activeScheduleTopicIds,

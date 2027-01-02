@@ -313,7 +313,7 @@ export function useWorkspaceData({
   const runRefreshTopicsOnce = useCallback(async (onFailures: Array<((error: unknown) => void) | undefined>): Promise<void> => {
     const before = new Map(knownTopicsRef.current);
     try {
-      const { topics: list, archivedCount } = await api.listTopicsWithMeta();
+      const { topics: list, archivedCount } = await api.listTopicsWithMeta({ slim: true });
       const { known: nextKnown, items: activeMerged } = reconcileTopicList(
         before, knownTopicsRef.current, list, "active",
       );

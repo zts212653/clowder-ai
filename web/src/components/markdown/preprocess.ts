@@ -11,6 +11,7 @@ export type ContentSegment =
 export interface PreprocessResult {
   segments: ContentSegment[];
   hasMath: boolean;
+  hasHtml: boolean;
 }
 
 const MAX_VISUALS_PER_MESSAGE = 8;
@@ -130,7 +131,7 @@ export function preprocessMarkdown(
   streaming = false,
   options?: PreprocessOptions,
 ): PreprocessResult {
-  if (!raw) return { segments: [], hasMath: false };
+  if (!raw) return { segments: [], hasMath: false, hasHtml: false };
 
   const disableVisuals = options?.disableVisuals ?? false;
 
@@ -159,6 +160,7 @@ export function preprocessMarkdown(
   let htmlBlockDepth = 0;
   let bufChars = 0;
   let hasMath = false;
+  let hasHtml = false;
 
   const flushMarkdown = (unclosed = false) => {
     if (buf.length === 0) return;
@@ -168,6 +170,7 @@ export function preprocessMarkdown(
     if (!joined.trim()) return;
     const normalized = normalizeMathOutsideCode(joined);
     if (normalized.hasMath) hasMath = true;
+    if (normalized.hasHtml) hasHtml = true;
     segments.push({
       kind: "markdown",
       text: normalized.text,
@@ -246,7 +249,7 @@ export function preprocessMarkdown(
   }
 
   flushMarkdown(inFence && streaming);
-  return { segments, hasMath };
+  return { segments, hasMath, hasHtml };
 }
 
 function parseVisualAttrs(raw: string): { file: string; title?: string } | null {
@@ -268,19 +271,21 @@ function parseVisualAttrs(raw: string): { file: string; title?: string } | null 
  * Converts LaTeX \(...\) and \[...\] delimiters into remark-math compatible $...$ and $$...$$
  * while leaving fenced code blocks and inline backtick spans untouched.
  */
-function normalizeMathOutsideCode(md: string): { text: string; hasMath: boolean } {
+function normalizeMathOutsideCode(md: string): { text: string; hasMath: boolean; hasHtml: boolean } {
   const lines = md.split("\n");
   const out: string[] = [];
   let inFence = false;
   let fenceChar = "";
   let fenceLen = 0;
   let hasMath = false;
+  let hasHtml = false;
 
   let nonCodeChunk: string[] = [];
   const flushChunk = () => {
     if (nonCodeChunk.length === 0) return;
     const converted = convertMathInText(nonCodeChunk.join("\n"));
     if (converted.hasMath) hasMath = true;
+    if (converted.hasHtml) hasHtml = true;
     out.push(converted.text);
     nonCodeChunk = [];
   };
@@ -311,7 +316,7 @@ function normalizeMathOutsideCode(md: string): { text: string; hasMath: boolean 
     nonCodeChunk.push(line);
   }
   flushChunk();
-  return { text: out.join("\n"), hasMath };
+  return { text: out.join("\n"), hasMath, hasHtml };
 }
 
 const CONTAINER_PREFIX_RE = /^([ \t]*(?:(?:>[ \t]*)|(?:(?:[-*+]|\d+[.)])[ \t]+))*)(.*)$/;
@@ -593,8 +598,11 @@ function guardNonMathInlineDollars(text: string): { text: string; hasMath: boole
   return { text: outLines.join("\n"), hasMath };
 }
 
-function convertMathInText(text: string): { text: string; hasMath: boolean } {
+const RAW_HTML_TAG_RE = /<(?:[a-zA-Z][a-zA-Z0-9-]*(?:[\s/>]|$)|\/[a-zA-Z][a-zA-Z0-9-]*\s*>|!--)/;
+
+function convertMathInText(text: string): { text: string; hasMath: boolean; hasHtml: boolean } {
   const { masked, restore } = maskInlineCodeSpans(text);
+  const hasHtml = masked.includes("<") && RAW_HTML_TAG_RE.test(masked);
   // Block math \[ ... \] -> $$ block, preserving blockquote/list container prefixes.
   let res = masked.replace(
     /\\\[([\s\S]+?)\\\]/g,
@@ -625,7 +633,7 @@ function convertMathInText(text: string): { text: string; hasMath: boolean } {
   res = normalizeDisplayDollarBlocks(res);
   // Guard non-math inline `$` (currencies like `$10 ... $20`, env vars like `$HOME ... $PATH`).
   const guarded = guardNonMathInlineDollars(res);
-  return { text: restore(guarded.text), hasMath: guarded.hasMath };
+  return { text: restore(guarded.text), hasMath: guarded.hasMath, hasHtml };
 }
 
 /**

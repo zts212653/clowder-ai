@@ -209,6 +209,15 @@ func (s *Server) handleListTopics(w http.ResponseWriter, r *http.Request) {
 	}
 	s.engine.ProjectTopicViews(topics)
 	clipTopicsForRead(topics)
+	if q := r.URL.Query().Get("slim"); q == "1" || q == "true" {
+		slimTopics, projects := slimTopicsForList(topics)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"topics":        slimTopics,
+			"projects":      projects,
+			"archivedCount": archivedCount,
+		})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"topics":        topics,
 		"archivedCount": archivedCount,

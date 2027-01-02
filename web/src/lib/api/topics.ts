@@ -91,6 +91,7 @@ export interface ListTopicsOptions {
   archived?: "only" | "all";
   limit?: number;
   offset?: number;
+  slim?: boolean;
 }
 
 export interface ListTopicsResponse {
@@ -98,11 +99,42 @@ export interface ListTopicsResponse {
   archivedCount: number;
 }
 
+type SlimTopicWire = Topic & { projectIds?: string[] };
+
+const EMPTY_PROJECTS: Project[] = [];
+
+function hydrateSlimTopicProjects(rawTopics: SlimTopicWire[], projects?: Project[]): Topic[] {
+  if (!projects || projects.length === 0) {
+    for (const t of rawTopics) {
+      if (!Array.isArray(t.projects)) t.projects = EMPTY_PROJECTS;
+    }
+    return rawTopics;
+  }
+  const byId = new Map<string, Project>();
+  for (const p of projects) byId.set(p.id, p);
+  for (const t of rawTopics) {
+    if (Array.isArray(t.projects)) continue;
+    const ids = t.projectIds;
+    if (!ids || ids.length === 0) {
+      t.projects = EMPTY_PROJECTS;
+      continue;
+    }
+    const resolved: Project[] = [];
+    for (const id of ids) {
+      const p = byId.get(id);
+      if (p) resolved.push(p);
+    }
+    t.projects = resolved.length > 0 ? resolved : EMPTY_PROJECTS;
+  }
+  return rawTopics;
+}
+
 function buildListTopicsQuery(opts?: ListTopicsOptions): string {
   const qs = new URLSearchParams();
   if (opts?.archived) qs.set("archived", opts.archived);
   if (opts?.limit && opts.limit > 0) qs.set("limit", String(opts.limit));
   if (opts?.offset && opts.offset > 0) qs.set("offset", String(opts.offset));
+  if (opts?.slim) qs.set("slim", "1");
   const encoded = qs.toString();
   return encoded ? `?${encoded}` : "";
 }
@@ -201,14 +233,14 @@ export const topicsApi = {
 
   // Topics
   listTopics: (opts?: ListTopicsOptions) =>
-    req<{ topics: Topic[]; archivedCount?: number }>(
+    req<{ topics: SlimTopicWire[]; projects?: Project[]; archivedCount?: number }>(
       `/api/v1/topics${buildListTopicsQuery(opts)}`,
-    ).then((r) => r.topics),
+    ).then((r) => hydrateSlimTopicProjects(r.topics, r.projects)),
   listTopicsWithMeta: (opts?: ListTopicsOptions): Promise<ListTopicsResponse> =>
-    req<{ topics: Topic[]; archivedCount?: number }>(
+    req<{ topics: SlimTopicWire[]; projects?: Project[]; archivedCount?: number }>(
       `/api/v1/topics${buildListTopicsQuery(opts)}`,
     ).then((r) => ({
-      topics: r.topics,
+      topics: hydrateSlimTopicProjects(r.topics, r.projects),
       archivedCount: typeof r.archivedCount === "number" ? r.archivedCount : 0,
     })),
   getTopic: (id: string) =>
@@ -556,10 +588,15 @@ export const topicsApi = {
       method: "DELETE",
     }),
 
-  listHarnesses: (refresh = false) =>
-    req<{ harnesses: DetectedHarness[] }>(
-      `/api/v1/harnesses${refresh ? "?refresh=1" : ""}`,
-    ).then((r) => r.harnesses),
+  listHarnesses: (refresh = false, opts?: { slim?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (refresh) qs.set("refresh", "1");
+    if (opts?.slim) qs.set("slim", "1");
+    const q = qs.toString();
+    return req<{ harnesses: DetectedHarness[] }>(
+      `/api/v1/harnesses${q ? `?${q}` : ""}`,
+    ).then((r) => r.harnesses);
+  },
 
   startHarnessLogin: (adapterId: string, method?: string) =>
     req<{ flow: LoginFlowSnapshot }>(
@@ -590,7 +627,8 @@ export const topicsApi = {
       { method: "DELETE" },
     ).then((r) => r.flow),
 
-  getInbox: () => req<InboxSnapshot>("/api/v1/inbox"),
+  getInbox: (opts?: { pendingOnly?: boolean }) =>
+    req<InboxSnapshot>(`/api/v1/inbox${opts?.pendingOnly ? "?pendingOnly=1" : ""}`),
 
   listApprovals: (params?: { topicId?: string; status?: string; kind?: string; limit?: number }) => {
     const q = new URLSearchParams();

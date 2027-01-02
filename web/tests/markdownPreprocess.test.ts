@@ -222,3 +222,27 @@ test("preprocessMarkdown normalizes inline-opened/closed and standalone $$ displ
   const stray = "$$ 表示当前 PID\n\n### 下一节\n\n$$E = mc^2$$";
   assert.ok(joinedText(stray, false).includes("$$\nE = mc^2\n$$"));
 });
+
+test("preprocessMarkdown detects raw HTML outside code blocks/spans while ignoring autolinks and comparisons", () => {
+  const htmlCases = [
+    "<details><summary>展开</summary>内容</details>",
+    '![badge](https://a.test/x.svg) <img src="https://img.shields.io/badge/ok-green" />',
+    "按 <kbd>Cmd</kbd>+<kbd>K</kbd> 搜索",
+    "<!-- comment -->\n正文",
+    "换行<br/>继续",
+  ];
+  for (const s of htmlCases) {
+    assert.equal(preprocessMarkdown(s, false).hasHtml, true, `expected hasHtml=true for: ${s}`);
+  }
+
+  const plainCases = [
+    "普通 **Markdown** 和 [链接](https://example.com)",
+    "自动链接 <https://example.com> 和 <user@example.com>",
+    "不等式 a < b 且 c > d",
+    "行内代码 `<div>ignored</div>` 与 `<span>x</span>`",
+    "```html\n<details><summary>in fence</summary></details>\n```",
+  ];
+  for (const s of plainCases) {
+    assert.equal(preprocessMarkdown(s, false).hasHtml, false, `expected hasHtml=false for: ${s}`);
+  }
+});

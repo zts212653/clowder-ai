@@ -264,6 +264,12 @@ const globalSSESubs = new Set<GlobalSSEHandlers>();
 let sharedGlobalES: EventSource | null = null;
 let sharedGlobalRemoteClose: (() => void) | null = null;
 let sharedGlobalOpenedOnce = false;
+let sharedGlobalConnected = false;
+
+/** Reports whether the shared global `/api/v1/events` stream is currently live. */
+export function isGlobalEventsConnected(): boolean {
+  return sharedGlobalConnected;
+}
 
 function dispatchGlobal<T>(fn: (sub: GlobalSSEHandlers, data: T) => void, data: T): void {
   for (const sub of Array.from(globalSSESubs)) {
@@ -318,6 +324,7 @@ function handleGlobalSSEEvent(eventName: string, rawData: string): void {
   if (eventName === "ready") {
     const isReconnect = sharedGlobalOpenedOnce;
     sharedGlobalOpenedOnce = true;
+    sharedGlobalConnected = true;
     for (const sub of Array.from(globalSSESubs)) {
       try {
         if (isReconnect) sub.onReconnect?.();
@@ -360,6 +367,7 @@ function ensureSharedGlobalES(preserveOpenedOnce = false): void {
       "/api/v1/events",
       handleGlobalSSEEvent,
       () => {
+        sharedGlobalConnected = false;
         for (const sub of Array.from(globalSSESubs)) {
           try {
             sub.onDisconnect?.();
@@ -426,6 +434,7 @@ function ensureSharedGlobalES(preserveOpenedOnce = false): void {
     });
   }
   es.addEventListener("error", () => {
+    sharedGlobalConnected = false;
     for (const sub of Array.from(globalSSESubs)) {
       try {
         sub.onDisconnect?.();
@@ -437,6 +446,7 @@ function ensureSharedGlobalES(preserveOpenedOnce = false): void {
 }
 
 function closeSharedGlobalES(preserveOpenedOnce = false): void {
+  sharedGlobalConnected = false;
   if (sharedGlobalES) {
     sharedGlobalES.close();
     sharedGlobalES = null;
