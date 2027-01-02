@@ -15,10 +15,13 @@ import (
 var (
 	reProactiveLoopID      = regexp.MustCompile(`^loop_[0-9a-fA-F]{4,}$`)
 	reProactiveMemID       = regexp.MustCompile(`^mem_[0-9a-fA-F]{4,}$`)
-	reProactiveUUID        = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	reProactiveMDLoopLink  = regexp.MustCompile(`^\[([^\]]*)\]\(clowder://loop/([^)\s]+)\)$`)
 	reProactiveMDTopicLink = regexp.MustCompile(`^\[([^\]]*)\]\(clowder://topic/([^)\s]+)\)$`)
 )
+
+func isRawProactiveTopicID(s string) bool {
+	return store.IsGeneratedTopicID(strings.ToLower(strings.TrimSpace(s)))
+}
 
 func isInternalProactiveID(s string) bool {
 	s = strings.TrimSpace(s)
@@ -32,7 +35,7 @@ func isInternalProactiveID(s string) bool {
 		strings.HasPrefix(lower, "topic:") {
 		return true
 	}
-	return reProactiveLoopID.MatchString(s) || reProactiveMemID.MatchString(s) || reProactiveUUID.MatchString(s)
+	return reProactiveLoopID.MatchString(s) || reProactiveMemID.MatchString(s) || isRawProactiveTopicID(s)
 }
 
 func (m *Manager) resolveProactiveCue(ctx context.Context, rawCue string, loops []OpenLoop, mems []Memory) string {
@@ -53,6 +56,9 @@ func (m *Manager) resolveProactiveCue(ctx context.Context, rawCue string, loops 
 		id = strings.TrimSpace(id)
 		if id == "" || m.store == nil {
 			return ""
+		}
+		if resolved, err := m.store.ResolveTopicID(ctx, id); err == nil {
+			id = resolved
 		}
 		if tp, err := m.store.GetTopic(ctx, id); err == nil {
 			return strings.TrimSpace(tp.Title)
@@ -93,7 +99,7 @@ func (m *Manager) resolveProactiveCue(ctx context.Context, rawCue string, loops 
 		return lookupTopicTitle(c[len("clowder://topic/"):])
 	case strings.HasPrefix(lower, "topic:"):
 		return lookupTopicTitle(c[len("topic:"):])
-	case reProactiveUUID.MatchString(c):
+	case isRawProactiveTopicID(c):
 		return lookupTopicTitle(c)
 	}
 

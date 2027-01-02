@@ -76,7 +76,11 @@ func (s *Server) handleSetTopicParent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	updated, err := s.engine.SetTopicParent(r.Context(), topicID, body.ParentTopicID)
+	parentID, ok := s.resolveOptionalTopicID(r.Context(), w, body.ParentTopicID)
+	if !ok {
+		return
+	}
+	updated, err := s.engine.SetTopicParent(r.Context(), topicID, parentID)
 	if err != nil {
 		writeErrOrNotFound(w, http.StatusBadRequest, err)
 		return

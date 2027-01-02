@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -260,7 +261,14 @@ func sortedNamedTargets(byID map[string]*friends.NamedTarget) []friends.NamedTar
 func (c *sessionCatalog) resolveReadTarget(ctx context.Context, ro *store.Store, source, selector, viewer string) (store.Topic, []relatedSessionRef, error) {
 	switch source {
 	case "clowder":
-		tp, err := ro.GetTopic(ctx, selector)
+		resolvedID, err := ro.ResolveTopicID(ctx, selector)
+		if err != nil {
+			if errors.Is(err, store.ErrAmbiguousTopicID) {
+				return store.Topic{}, nil, err
+			}
+			return store.Topic{}, nil, fmt.Errorf("topic not found: %s", selector)
+		}
+		tp, err := ro.GetTopic(ctx, resolvedID)
 		if err != nil {
 			return store.Topic{}, nil, fmt.Errorf("topic not found: %s", selector)
 		}

@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -593,5 +595,91 @@ func TestTopicListAndGetReflectCrossTopicDMWorkingOrder(t *testing.T) {
 	}
 	if listAfter.Topics[1].Status != store.TopicIdle || listAfter.Topics[1].CrossTopicDMWorking {
 		t.Fatalf("expected woken topic back to idle after DM completes, got %+v", listAfter.Topics[1])
+	}
+}
+
+func TestTopicShortPrefixHTTPMiddlewareAndConflict(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	srv, st, _, _ := newTestServer(t)
+	h := srv.Handler()
+
+	legacy, err := st.CreateTopic(ctx, store.Topic{ID: "0303603c-1be7-4a00-b9e7-386dcac07408", Title: "旧长话题"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := st.CreateTopic(ctx, store.Topic{ID: "aabbcc1122", Title: "新短话题"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateTopic(ctx, store.Topic{ID: "cafe123401", Title: "冲突一"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateTopic(ctx, store.Topic{ID: "cafe123402", Title: "冲突二"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Unique prefix works across /api/v1/topics/{id}, /api/v1/peers/topics/{id}, title update, and body parentTopicId.
+	var gotTopic struct {
+		Topic store.Topic `json:"topic"`
+	}
+	getJSON(t, h, "/api/v1/topics/0303603c", &gotTopic)
+	if gotTopic.Topic.ID != legacy.ID {
+		t.Fatalf("GET by prefix returned %q, want %q", gotTopic.Topic.ID, legacy.ID)
+	}
+
+	var peekResp struct {
+		TopicID string `json:"topicId"`
+	}
+	getJSON(t, h, "/api/v1/peers/topics/030360", &peekResp)
+	if peekResp.TopicID != legacy.ID {
+		t.Fatalf("peer peek by prefix returned %q, want %q", peekResp.TopicID, legacy.ID)
+	}
+
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/topics/aabbcc/title", strings.NewReader(`{"title":"短前缀改名"}`))
+	putReq.Header.Set("Content-Type", "application/json")
+	putRec := httptest.NewRecorder()
+	h.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT title by prefix failed: %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	parentReq := httptest.NewRequest(http.MethodPut, "/api/v1/topics/aabbcc/parent", strings.NewReader(`{"parentTopicId":"0303603c"}`))
+	parentReq.Header.Set("Content-Type", "application/json")
+	parentRec := httptest.NewRecorder()
+	h.ServeHTTP(parentRec, parentReq)
+	if parentRec.Code != http.StatusOK {
+		t.Fatalf("PUT parent by prefix failed: %d %s", parentRec.Code, parentRec.Body.String())
+	}
+	updatedChild, err := st.GetTopic(ctx, child.ID)
+	if err != nil || updatedChild.Title != "短前缀改名" || updatedChild.SourceTopicID != legacy.ID {
+		t.Fatalf("unexpected updated child: %+v err=%v", updatedChild, err)
+	}
+
+	// 2. Static sibling route under /api/v1/topics/ is unaffected.
+	autoPinRec := httptest.NewRecorder()
+	h.ServeHTTP(autoPinRec, httptest.NewRequest(http.MethodGet, "/api/v1/topics/auto-pin", nil))
+	if autoPinRec.Code != http.StatusOK {
+		t.Fatalf("static /api/v1/topics/auto-pin returned %d", autoPinRec.Code)
+	}
+
+	// 3. Ambiguous prefix returns 409 Conflict with candidate details; too-short/missing prefix returns 404.
+	conflictRec := httptest.NewRecorder()
+	h.ServeHTTP(conflictRec, httptest.NewRequest(http.MethodGet, "/api/v1/topics/cafe1234", nil))
+	if conflictRec.Code != http.StatusConflict {
+		t.Fatalf("ambiguous prefix got %d, want 409 (%s)", conflictRec.Code, conflictRec.Body.String())
+	}
+	var errPayload struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(conflictRec.Body.Bytes(), &errPayload)
+	if !strings.Contains(errPayload.Error, "cafe123401") || !strings.Contains(errPayload.Error, "cafe123402") {
+		t.Fatalf("409 error missing candidates: %q", errPayload.Error)
+	}
+
+	shortRec := httptest.NewRecorder()
+	h.ServeHTTP(shortRec, httptest.NewRequest(http.MethodGet, "/api/v1/topics/03036", nil))
+	if shortRec.Code != http.StatusNotFound {
+		t.Fatalf("too-short prefix got %d, want 404", shortRec.Code)
 	}
 }

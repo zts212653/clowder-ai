@@ -431,9 +431,13 @@ func (s *Server) handleSendPeerDM(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	fromTopicID, ok := s.resolveOptionalTopicID(r.Context(), w, body.FromTopicID)
+	if !ok {
+		return
+	}
 	res, err := s.engine.SendPeerDM(r.Context(), engine.PeerDMInput{
 		TopicID:     topicID,
-		FromTopicID: body.FromTopicID,
+		FromTopicID: fromTopicID,
 		FromAgentID: body.FromAgentID,
 		ToAgentID:   body.ToAgentID,
 		Content:     body.Content,
@@ -466,8 +470,12 @@ func (s *Server) handleListPeerTopics(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
+	currentTopicID, ok := s.resolveOptionalTopicID(r.Context(), w, q.Get("currentTopicId"))
+	if !ok {
+		return
+	}
 	topics, err := s.engine.ListPeerTopics(r.Context(), engine.ListPeerTopicsOptions{
-		CurrentTopicID:  strings.TrimSpace(q.Get("currentTopicId")),
+		CurrentTopicID:  currentTopicID,
 		OnlyActive:      parseBool(q.Get("active")),
 		OnlySameProject: parseBool(q.Get("sameProject")),
 		IncludeCurrent:  parseBool(q.Get("includeCurrent")),
@@ -489,11 +497,15 @@ func (s *Server) handlePeekPeerTopic(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
+	viewerTopicID, ok := s.resolveOptionalTopicID(r.Context(), w, q.Get("viewerTopicId"))
+	if !ok {
+		return
+	}
 	peek, err := s.engine.PeekTopic(
 		r.Context(),
 		topicID,
 		strings.TrimSpace(q.Get("viewerAgentId")),
-		strings.TrimSpace(q.Get("viewerTopicId")),
+		viewerTopicID,
 		limit,
 	)
 	if err != nil {

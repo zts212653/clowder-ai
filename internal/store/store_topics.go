@@ -6,8 +6,6 @@ import (
 	"errors"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 const subtopicPredicateSQL = `EXISTS (SELECT 1 FROM topics p WHERE p.id = t.source_topic_id AND p.external_key = '' AND p.archived_at = '')`
@@ -500,9 +498,7 @@ func (s *Store) CreateTopic(ctx context.Context, t Topic, projectIDs []string) (
 		return Topic{}, err
 	}
 	now := s.nowUTC()
-	if strings.TrimSpace(t.ID) == "" {
-		t.ID = uuid.NewString()
-	}
+	autoID := strings.TrimSpace(t.ID) == ""
 	if strings.TrimSpace(t.Title) == "" {
 		t.Title = "新话题"
 		if strings.TrimSpace(t.TitleSource) == "" {
@@ -518,12 +514,6 @@ func (s *Store) CreateTopic(ctx context.Context, t Topic, projectIDs []string) (
 		t.LastActivityAt = now
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Topic{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
 	archivedAtRaw := ""
 	if t.Archived {
 		if t.ArchivedAt != nil {
@@ -532,6 +522,13 @@ func (s *Store) CreateTopic(ctx context.Context, t Topic, projectIDs []string) (
 			archivedAtRaw = formatSortableTimestamp(now)
 		}
 	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Topic{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	if !t.Archived && t.Pinned && t.SortOrder == 0 {
 		var minOrder int64
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(sort_order), 0) FROM topics WHERE archived_at = '' AND pinned = 1`).Scan(&minOrder); err != nil {
@@ -540,7 +537,7 @@ func (s *Store) CreateTopic(ctx context.Context, t Topic, projectIDs []string) (
 		t.SortOrder = minOrder - 1
 	}
 
-	if err := insertTopicRowTx(ctx, tx, t, archivedAtRaw, now); err != nil {
+	if err := insertTopicWithAutoIDTx(ctx, tx, &t, archivedAtRaw, now, autoID); err != nil {
 		return Topic{}, err
 	}
 

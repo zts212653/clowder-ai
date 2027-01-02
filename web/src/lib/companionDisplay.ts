@@ -153,7 +153,7 @@ export function buildCompanionTopbarTooltip(displayName: string, isEn: boolean):
 
 const RAW_LOOP_ID_RE = /^loop_[0-9a-f]{4,}$/i;
 const RAW_MEM_ID_RE = /^mem_[0-9a-f]{4,}$/i;
-const RAW_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RAW_TOPIC_ID_RE = /^(?:[0-9a-f]{10}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 function isRawInternalCueId(raw: string): boolean {
   const s = raw.trim();
@@ -167,7 +167,7 @@ function isRawInternalCueId(raw: string): boolean {
   ) {
     return true;
   }
-  return RAW_LOOP_ID_RE.test(s) || RAW_MEM_ID_RE.test(s) || RAW_UUID_RE.test(s);
+  return RAW_LOOP_ID_RE.test(s) || RAW_MEM_ID_RE.test(s) || RAW_TOPIC_ID_RE.test(s);
 }
 
 export interface ParsedProactiveRoutingNote {
@@ -240,7 +240,7 @@ export function parseProactiveRoutingNote(
     const id = raw.slice("topic:".length).trim();
     return { isProactive: true, cue: lookup?.topicTitles?.get(id)?.trim() ?? "", plainNote: "" };
   }
-  if (RAW_UUID_RE.test(raw)) {
+  if (RAW_TOPIC_ID_RE.test(raw)) {
     return { isProactive: true, cue: lookup?.topicTitles?.get(raw)?.trim() ?? "", plainNote: "" };
   }
   if (RAW_MEM_ID_RE.test(raw)) {

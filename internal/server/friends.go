@@ -663,11 +663,14 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	isFriendTopic := false
-	topicFriendDeviceID := ""
-	topicThreadFriendID := ""
-	topicThreadID := ""
-	if strings.TrimSpace(body.TopicID) != "" && s.store != nil {
+	var ok bool
+	if body.TopicID, ok = s.resolveOptionalTopicID(r.Context(), w, body.TopicID); !ok {
+		return
+	}
+
+	var isFriendTopic bool
+	var topicFriendDeviceID, topicThreadFriendID, topicThreadID string
+	if body.TopicID != "" && s.store != nil {
 		if tp, terr := s.store.GetTopic(r.Context(), body.TopicID); terr == nil {
 			isFriendTopic = store.IsFriendTopicExternalKey(tp.ExternalKey)
 			if isFriendTopic {

@@ -298,6 +298,11 @@ func (s *Server) handleCreateCompanionLoop(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if resolved, ok := s.resolveOptionalTopicID(r.Context(), w, in.SourceTopicID); !ok {
+		return
+	} else {
+		in.SourceTopicID = resolved
+	}
 	lp, err := mgr.CreateLoop(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -312,6 +317,13 @@ func (s *Server) handlePatchCompanionLoop(w http.ResponseWriter, r *http.Request
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if in.SourceTopicID != nil {
+		resolved, ok := s.resolveOptionalTopicID(r.Context(), w, *in.SourceTopicID)
+		if !ok {
+			return
+		}
+		in.SourceTopicID = &resolved
 	}
 	lp, err := mgr.UpdateLoop(r.Context(), id, in)
 	if err != nil {

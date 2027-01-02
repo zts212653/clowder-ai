@@ -25,7 +25,10 @@ test("formatCompanionOrganizeError redacts secrets and handles empty errors", ()
 test("parseProactiveRoutingNote resolves known loop/topic IDs and hides raw internal IDs", () => {
   const lookup = {
     loopTitles: new Map([["loop_d4a6e01f80ad", "搬家话题空转检查"]]),
-    topicTitles: new Map([["11111111-2222-3333-4444-555555555555", "搬家话题"]]),
+    topicTitles: new Map([
+      ["11111111-2222-3333-4444-555555555555", "搬家话题"],
+      ["aabbcc1122", "短 ID 话题"],
+    ]),
   };
 
   assert.equal(isProactiveRoutingNote("proactive"), true);
@@ -57,8 +60,14 @@ test("parseProactiveRoutingNote resolves known loop/topic IDs and hides raw inte
     cue: "搬家话题",
     plainNote: "",
   });
+  assert.deepEqual(parseProactiveRoutingNote("proactive:aabbcc1122", lookup), {
+    isProactive: true,
+    cue: "短 ID 话题",
+    plainNote: "",
+  });
   for (const raw of [
     "proactive:11111111-2222-3333-4444-555555555555",
+    "proactive:aabbcc1122",
     "proactive:mem_abcdef123456",
     "proactive",
   ]) {

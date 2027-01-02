@@ -21,6 +21,7 @@ import (
 
 var (
 	ErrNotFound           = errors.New("not found")
+	ErrAmbiguousTopicID   = errors.New("ambiguous topic id prefix")
 	ErrInvalidProjectPath = errors.New("invalid project path")
 	ErrInvalidTopicStatus = errors.New("invalid topic status")
 )
