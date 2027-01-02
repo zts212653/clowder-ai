@@ -188,7 +188,7 @@ export function groupTwinTargets(targets: LibraryTargetInfo[]): TargetGroup[] {
 
 export const LibrarySyncTarget = createContext("");
 
-export function SyncFeedback() {
+function SyncFeedback() {
   const { L } = useI18n();
   return <span role="status" className="lib-sync-feedback"><RefreshSpinner active size={13} />{L("同步中…", "Syncing…")}</span>;
 }

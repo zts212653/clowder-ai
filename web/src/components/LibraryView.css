@@ -33,6 +33,11 @@
   overflow-anchor: none;
 }
 
+/* 400ms 内处理完就不变灰，免得整列按钮闪一下 */
+.lib-body.is-busy :is(.btn, .toggle-switch):disabled {
+  transition: opacity 110ms ease 400ms, background 110ms ease 400ms, color 110ms ease 400ms;
+}
+
 .lib-inner {
   max-width: 768px;
   margin: 0 auto;

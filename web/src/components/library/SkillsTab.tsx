@@ -17,7 +17,7 @@ import {
   type LibraryViewData,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { AgentHandChips, LibrarySyncTarget, SyncFeedback } from "./LibraryAgentIcons";
+import { AgentHandChips, LibrarySyncTarget } from "./LibraryAgentIcons";
 import { SearchField } from "../../ui/SearchField";
 import { SelectField } from "../../ui/SelectField";
 import { SkillImportPanel } from "./SkillImportPanel";
@@ -151,6 +151,7 @@ function SkillsToolbar({
 }) {
   const syncing = useContext(LibrarySyncTarget);
   const { L } = useI18n();
+  const copying = (syncing.startsWith("mode:") ? syncing : `mode:${skillMode}`) === "mode:copy";
   return (
     <div className="lib-toolbar">
       <div className="lib-toolbar-left">
@@ -182,19 +183,21 @@ function SkillsToolbar({
         <div className="seg seg-sm" role="group" aria-label={L("技能写入方式", "Skill install mode")}>
           <button
             type="button"
-            className={`seg-btn${skillMode !== "copy" ? " is-active" : ""}`}
+            className={`seg-btn${copying ? "" : " is-active"}`}
+            aria-pressed={!copying}
             disabled={busy}
             onClick={() => onSetSkillMode("link")}
           >
-            {L("软链", "Symlink")} {syncing === "mode:link" && <SyncFeedback />}
+            {L("软链", "Symlink")}
           </button>
           <button
             type="button"
-            className={`seg-btn${skillMode === "copy" ? " is-active" : ""}`}
+            className={`seg-btn${copying ? " is-active" : ""}`}
+            aria-pressed={copying}
             disabled={busy}
             onClick={() => onSetSkillMode("copy")}
           >
-            {L("复制", "Copy")} {syncing === "mode:copy" && <SyncFeedback />}
+            {L("复制", "Copy")}
           </button>
         </div>
         <button type="button" className="btn btn-sm" onClick={onToggleAdding}>
@@ -510,13 +513,7 @@ export function SkillsTab({
         onQueryChange={setSkillQuery}
         onAgentFilterChange={setSkillAgentFilter}
         onSetSkillMode={(mode) =>
-          void runMutation(
-            () => api.setLibrarySkillMode(mode),
-            mode === "link"
-              ? L("已切换为软链分发", "Switched to symlink distribution")
-              : L("已切换为复制分发", "Switched to copy distribution"),
-            { syncTarget: `mode:${mode}` },
-          )
+          void runMutation(() => api.setLibrarySkillMode(mode), undefined, { syncTarget: `mode:${mode}` })
         }
         onToggleAdding={() => {
           setAddingSkill((v) => !v);
