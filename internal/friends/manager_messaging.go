@@ -384,26 +384,9 @@ func (m *Manager) handleRelayPeerStatus(deviceID string, online bool, deviceName
 	}
 	defer done()
 
-	m.mu.Lock()
-	if m.bg.isClosed() {
-		m.mu.Unlock()
+	if !m.recordPeerLiveSeen(deviceID, online) {
 		return
 	}
-	cur := m.live[deviceID]
-	cur.RelayOnline = online
-	if !online {
-		cur.lanFailSig = ""
-		cur.lanFailUntil = time.Time{}
-	}
-	if !online && cur.Status == ViaRelay {
-		cur.Status = ViaOffline
-		cur.LatencyMS = 0
-	} else if online && (cur.Status == "" || cur.Status == ViaOffline) {
-		cur.Status = ViaRelay
-	}
-	cur.CheckedAt = time.Now().UTC().Format(time.RFC3339)
-	m.live[deviceID] = cur
-	m.mu.Unlock()
 
 	if clean := sanitizeDisplayLabel(deviceName, 64); clean != "" {
 		_ = m.store.syncPeerInfo(deviceID, clean, "", nil, nil, false)
@@ -718,9 +701,7 @@ func (m *Manager) processIncomingMessage(
 		return nil, terr
 	}
 
-	m.mu.RLock()
-	handler := m.onMessage
-	m.mu.RUnlock()
+	handler := m.messageHandler()
 
 	fromCatClean := sanitizeDisplayLabel(req.FromCatName, 48)
 	matchedDirectHuman := matched != nil && matched.DirectHuman

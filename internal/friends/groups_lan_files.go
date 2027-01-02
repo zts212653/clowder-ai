@@ -306,9 +306,7 @@ func (m *Manager) handleIncomingGroupFilePush(
 	}
 	stream.expected = 1
 
-	m.mu.RLock()
-	handler := m.onGroupLANFileFn
-	m.mu.RUnlock()
+	handler := m.lanFileHook()
 	if handler == nil {
 		return nil, errors.New("group lan file receiver unavailable")
 	}
@@ -378,9 +376,7 @@ func (m *GroupManager) tryUploadGroupFileOverLAN(
 	expectedPlainSHA256 string,
 	allowedMembers []string,
 ) (GroupFileRef, bool, error) {
-	m.mu.RLock()
-	lanMgr := m.lanMgr
-	m.mu.RUnlock()
+	lanMgr := m.lanManager()
 	if lanMgr == nil {
 		return GroupFileRef{}, false, nil
 	}
@@ -496,9 +492,7 @@ func (m *GroupManager) receiveLANGroupFile(
 	}
 	topicID := strings.TrimSpace(g.TopicID)
 	if topicID == "" {
-		m.mu.RLock()
-		ensureFn := m.ensureTopicFn
-		m.mu.RUnlock()
+		ensureFn := m.ensureTopicHook()
 		if ensureFn == nil {
 			return errors.New("group topic missing")
 		}

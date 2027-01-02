@@ -572,9 +572,7 @@ func (m *GroupManager) leaveBlockedRoomInviteIfUntracked(ctx context.Context, hu
 	if err != nil {
 		return
 	}
-	m.mu.RLock()
-	lanMgr := m.lanMgr
-	m.mu.RUnlock()
+	lanMgr := m.lanManager()
 	if lanMgr != nil && lanMgr.IsBlocked(fromID) {
 		m.rejectSealedInviteOnHub(ctx, hubURL, roomID, nil)
 	}

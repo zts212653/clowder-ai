@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -324,4 +325,74 @@ func (m *Manager) resolveTargetCatForFriend(ctx context.Context, friend Friend, 
 		return defID, exposed[0].Name, nil
 	}
 	return "", "", fmt.Errorf("%w: 当前没有可调用的接待猫", ErrNoExposedCat)
+}
+
+func (m *Manager) acquireOutgoingProbe(deviceID string) (func(), bool) {
+	m.mu.Lock()
+	if m.bg.isClosed() {
+		m.mu.Unlock()
+		return nil, false
+	}
+	if _, busy := m.outgoingProbing[deviceID]; busy {
+		m.mu.Unlock()
+		return nil, false
+	}
+	m.outgoingProbing[deviceID] = struct{}{}
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		delete(m.outgoingProbing, deviceID)
+		m.mu.Unlock()
+	}, true
+}
+
+func (m *Manager) recordPeerLiveSeen(deviceID string, online bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.bg.isClosed() {
+		return false
+	}
+	cur := m.live[deviceID]
+	cur.RelayOnline = online
+	if !online {
+		cur.lanFailSig = ""
+		cur.lanFailUntil = time.Time{}
+	}
+	if !online && cur.Status == ViaRelay {
+		cur.Status = ViaOffline
+		cur.LatencyMS = 0
+	} else if online && (cur.Status == "" || cur.Status == ViaOffline) {
+		cur.Status = ViaRelay
+	}
+	cur.CheckedAt = time.Now().UTC().Format(time.RFC3339)
+	m.live[deviceID] = cur
+	return true
+}
+
+func (m *Manager) claimLocalRetryLoop(need bool) (context.Context, func(), <-chan struct{}, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.bg.isClosed() || !need {
+		if m.localRetryStop != nil {
+			close(m.localRetryStop)
+			m.localRetryStop = nil
+		}
+		return nil, nil, nil, false
+	}
+	if m.localRetryStop != nil {
+		return nil, nil, nil, false
+	}
+	ctx, done, ok := m.bg.enter()
+	if !ok {
+		return nil, nil, nil, false
+	}
+	stopCh := make(chan struct{})
+	m.localRetryStop = stopCh
+	return ctx, done, stopCh, true
+}
+
+func (m *Manager) lanFileHook() func(ctx context.Context, senderDeviceID, groupID string, ref PeerFileRef, stream *lanBundleStream) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.onGroupLANFileFn
 }

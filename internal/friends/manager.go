@@ -748,3 +748,35 @@ func (m *Manager) handleRelayPacket(ctx context.Context, fromDeviceID string, pa
 	}
 	return json.RawMessage(resp), nil
 }
+
+func (m *Manager) messageHandler() IncomingHandler {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.onMessage
+}
+
+func (m *Manager) deviceMessageHandler() DeviceIncomingHandler {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.onDeviceMessage
+}
+
+func (m *Manager) clearLiveState(deviceID string) {
+	m.mu.Lock()
+	delete(m.live, deviceID)
+	m.mu.Unlock()
+}
+
+func (m *Manager) detachOnClose() *lanServer {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lanGen++
+	srv := m.lanSrv
+	m.lanSrv = nil
+	m.lanPort = 0
+	if m.localRetryStop != nil {
+		close(m.localRetryStop)
+		m.localRetryStop = nil
+	}
+	return srv
+}

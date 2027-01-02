@@ -379,27 +379,10 @@ func (m *Manager) hasLocalQueuedRequests() bool {
 
 func (m *Manager) reconcileLocalRetryLoop() {
 	need := m.hasLocalQueuedRequests()
-	m.mu.Lock()
-	if m.bg.isClosed() || !need {
-		if m.localRetryStop != nil {
-			close(m.localRetryStop)
-			m.localRetryStop = nil
-		}
-		m.mu.Unlock()
-		return
-	}
-	if m.localRetryStop != nil {
-		m.mu.Unlock()
-		return
-	}
-	ctx, done, ok := m.bg.enter()
+	ctx, done, stopCh, ok := m.claimLocalRetryLoop(need)
 	if !ok {
-		m.mu.Unlock()
 		return
 	}
-	stopCh := make(chan struct{})
-	m.localRetryStop = stopCh
-	m.mu.Unlock()
 
 	go func(stop <-chan struct{}) {
 		defer done()

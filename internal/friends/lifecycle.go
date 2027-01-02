@@ -136,16 +136,7 @@ func (m *Manager) Close() {
 	defer m.lifeMu.Unlock()
 
 	m.bg.beginClose()
-	m.mu.Lock()
-	m.lanGen++
-	srv := m.lanSrv
-	m.lanSrv = nil
-	m.lanPort = 0
-	if m.localRetryStop != nil {
-		close(m.localRetryStop)
-		m.localRetryStop = nil
-	}
-	m.mu.Unlock()
+	srv := m.detachOnClose()
 
 	if m.relayMgr != nil {
 		m.relayMgr.SetLANAddrsProvider(nil, nil)
@@ -188,11 +179,7 @@ func (m *GroupManager) Close() {
 	defer m.lifeMu.Unlock()
 
 	m.bg.beginClose()
-	m.mu.Lock()
-	for groupID := range m.workingTimers {
-		m.stopWorkingTimerLocked(groupID)
-	}
-	m.mu.Unlock()
+	m.stopAllWorkingTimers()
 
 	if m.relayMgr != nil {
 		m.relayMgr.SetRoomEventHandler(nil, nil)
