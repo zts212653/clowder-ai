@@ -161,6 +161,44 @@ func (m *Manager) CheckRemoteAccess() error {
 	return m.checkRemoteAccessLocked()
 }
 
+func (m *Manager) registerDirectConn(conn *websocket.Conn, cancel context.CancelFunc) bool {
+	m.mu.Lock()
+	if m.checkRemoteAccessLocked() != nil {
+		m.mu.Unlock()
+		return false
+	}
+	m.direct[conn] = cancel
+	m.directWG.Add(1)
+	m.mu.Unlock()
+	return true
+}
+
+func (m *Manager) unregisterDirectConn(conn *websocket.Conn, closeSessions bool) bool {
+	m.mu.Lock()
+	delete(m.direct, conn)
+	changed := false
+	if closeSessions {
+		before := len(m.sessions)
+		for sid, s := range m.sessions {
+			if s.conn == conn {
+				delete(m.sessions, sid)
+				s.closeAllSSE()
+			}
+		}
+		changed = len(m.sessions) != before
+	}
+	m.mu.Unlock()
+	return changed
+}
+
+func (m *Manager) directSessionAndHandler(sid string) (*daemonSession, http.Handler) {
+	m.mu.RLock()
+	sess := m.sessions[sid]
+	h := m.localHandler
+	m.mu.RUnlock()
+	return sess, h
+}
+
 func (m *Manager) checkRemoteAccessLocked() error {
 	if m.closed {
 		return os.ErrClosed
@@ -168,9 +206,7 @@ func (m *Manager) checkRemoteAccessLocked() error {
 	if m.policy.DisableRemoteDevices {
 		return ErrRemoteDevicesDisabled
 	}
-	m.store.mu.RLock()
-	defer m.store.mu.RUnlock()
-	if !m.store.cfg.Enabled {
+	if !m.store.isEnabled() {
 		return ErrRemoteAccessOff
 	}
 	return nil
@@ -200,9 +236,7 @@ func (m *Manager) disableRemoteAccess() {
 	if m.pairingTimer != nil {
 		m.pairingTimer.Stop()
 	}
-	m.store.mu.Lock()
-	m.store.ticket = nil
-	m.store.mu.Unlock()
+	m.store.clearTicket()
 	for _, cancel := range m.direct {
 		cancel()
 	}
@@ -293,34 +327,18 @@ func (m *Manager) ServeDirectTunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(wsReadLimit)
 	ctx, cancel := context.WithCancel(r.Context())
-	m.mu.Lock()
-	if m.checkRemoteAccessLocked() != nil {
-		m.mu.Unlock()
+	if !m.registerDirectConn(conn, cancel) {
 		cancel()
 		_ = conn.CloseNow()
 		return
 	}
-	m.direct[conn] = cancel
-	m.directWG.Add(1)
-	m.mu.Unlock()
 	defer m.directWG.Done()
 	var work sync.WaitGroup
 	defer work.Wait()
 	defer conn.CloseNow()
 	defer func() {
 		cancel()
-		m.mu.Lock()
-		delete(m.direct, conn)
-		before := len(m.sessions)
-		for sid, s := range m.sessions {
-			if s.conn == conn {
-				delete(m.sessions, sid)
-				s.closeAllSSE()
-			}
-		}
-		changed := len(m.sessions) != before
-		m.mu.Unlock()
-		if changed {
+		if m.unregisterDirectConn(conn, true) {
 			m.notifyStatus()
 		}
 	}()

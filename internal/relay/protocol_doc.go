@@ -32,12 +32,8 @@ func (h *Hub) handleProtocolDoc(w http.ResponseWriter, r *http.Request) {
 func (h *Hub) renderProtocolDoc(r *http.Request) string {
 	httpBase, wsBase := relayPublicBaseURLs(r)
 
-	h.mu.RLock()
-	rs := h.rooms
+	rs, tokenRequired, version := h.protocolDocState()
 	roomsEnabled := rs != nil
-	tokenRequired := h.token != ""
-	version := strings.TrimSpace(h.version)
-	h.mu.RUnlock()
 	if version == "" {
 		version = "dev"
 	}

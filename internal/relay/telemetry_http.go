@@ -27,41 +27,6 @@ const (
 	telemetryDefaultLimit     = 200
 )
 
-// EnableTelemetry opens and attaches the anonymous usage telemetry store onto this hub.
-func (h *Hub) EnableTelemetry(dir string) error {
-	ts, err := OpenTelemetryStore(dir)
-	if err != nil {
-		return err
-	}
-	h.mu.Lock()
-	old := h.telemetry
-	h.telemetry = ts
-	h.mu.Unlock()
-	if old != nil {
-		_ = old.Close()
-	}
-	return nil
-}
-
-// SetTelemetryAdminToken configures the optional admin token that enables the
-// /relay/telemetry web dashboard and read-only aggregation endpoints.
-// When unset (empty), all dashboard routes return 404.
-func (h *Hub) SetTelemetryAdminToken(token string) {
-	h.mu.Lock()
-	h.telemetryAdminToken = strings.TrimSpace(token)
-	h.mu.Unlock()
-}
-
-func (h *Hub) closeTelemetry() {
-	h.mu.Lock()
-	ts := h.telemetry
-	h.telemetry = nil
-	h.mu.Unlock()
-	if ts != nil {
-		_ = ts.Close()
-	}
-}
-
 func (h *Hub) registerTelemetryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /relay/telemetry", h.handleTelemetryIngest)
 	mux.HandleFunc("GET /relay/telemetry", h.handleTelemetryDashboardPage)
@@ -70,14 +35,6 @@ func (h *Hub) registerTelemetryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /relay/telemetry/api/logout", h.handleTelemetryLogout)
 	mux.HandleFunc("GET /relay/telemetry/api/summary", h.handleTelemetrySummary)
 	mux.HandleFunc("POST /relay/telemetry/api/prune-test", h.handleTelemetryPruneTest)
-}
-
-func (h *Hub) telemetryDashboardDeps() (*TelemetryStore, string) {
-	h.mu.RLock()
-	ts := h.telemetry
-	tok := h.telemetryAdminToken
-	h.mu.RUnlock()
-	return ts, tok
 }
 
 func setTelemetrySecurityHeaders(w http.ResponseWriter) {
@@ -297,16 +254,12 @@ func (h *Hub) handleTelemetryPruneTest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) handleTelemetryIngest(w http.ResponseWriter, r *http.Request) {
-	h.mu.RLock()
-	ts := h.telemetry
-	lim := h.telemetryLimit
-	h.mu.RUnlock()
-
+	ts, _ := h.telemetryDashboardDeps()
 	if ts == nil {
 		http.Error(w, "telemetry disabled", http.StatusNotFound)
 		return
 	}
-	if lim != nil && !lim.allow(extractClientIP(r), time.Now()) {
+	if !h.allowTelemetryIngest(extractClientIP(r)) {
 		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 		return
 	}

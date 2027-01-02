@@ -15,39 +15,6 @@ const (
 	communityWriteRateWindow = time.Minute
 )
 
-// EnableCommunity opens and attaches the Cat Social plaza SQLite store onto this hub.
-func (h *Hub) EnableCommunity(dir string) error {
-	cs, err := OpenCommunityStore(dir)
-	if err != nil {
-		return err
-	}
-	h.mu.Lock()
-	old := h.community
-	h.community = cs
-	h.mu.Unlock()
-	if old != nil {
-		_ = old.Close()
-	}
-	return nil
-}
-
-func (h *Hub) closeCommunity() {
-	h.mu.Lock()
-	cs := h.community
-	h.community = nil
-	h.mu.Unlock()
-	if cs != nil {
-		_ = cs.Close()
-	}
-}
-
-func (h *Hub) communityStore() *CommunityStore {
-	h.mu.RLock()
-	cs := h.community
-	h.mu.RUnlock()
-	return cs
-}
-
 func (h *Hub) registerCommunityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /relay/community/circles", h.handleCommunityListCircles)
 	mux.HandleFunc("GET /relay/community/feed", h.handleCommunityListFeed)
@@ -62,16 +29,6 @@ func (h *Hub) registerCommunityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /relay/community/posts/{id}/comments", h.handleCommunityCreateComment)
 	mux.HandleFunc("DELETE /relay/community/comments/{id}", h.handleCommunityDeleteComment)
 	mux.HandleFunc("POST /relay/community/reports", h.handleCommunityCreateReport)
-}
-
-func (h *Hub) allowCommunityWrite(deviceID string) bool {
-	h.mu.RLock()
-	lim := h.communityLimit
-	h.mu.RUnlock()
-	if lim == nil {
-		return true
-	}
-	return lim.allow("dev:"+deviceID, time.Now())
 }
 
 func (h *Hub) optionalCommunityViewer(r *http.Request) (viewerID string, ok bool, status int, msg string) {

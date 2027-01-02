@@ -581,3 +581,39 @@ func (cs *configStore) RenameClient(clientID, name string) error {
 	}
 	return ErrClientNotFound
 }
+
+func (cs *configStore) setClosed(closed bool) {
+	cs.mu.Lock()
+	cs.closed = closed
+	cs.mu.Unlock()
+}
+
+func (cs *configStore) isEnabled() bool {
+	cs.mu.RLock()
+	enabled := cs.cfg.Enabled
+	cs.mu.RUnlock()
+	return enabled
+}
+
+func (cs *configStore) clearTicket() {
+	cs.mu.Lock()
+	cs.ticket = nil
+	cs.mu.Unlock()
+}
+
+// ResetCustomRelay clears any persisted custom relayUrl and token back to the policy default.
+// Returns changed=false with zero disk writes when already on default.
+func (cs *configStore) ResetCustomRelay() (bool, error) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.cfg.RelayURL == "" && cs.cfg.Token == "" {
+		return false, nil
+	}
+	next := cloneConfig(cs.cfg)
+	next.RelayURL = ""
+	next.Token = ""
+	if err := cs.commitLocked(next); err != nil {
+		return false, err
+	}
+	return true, nil
+}

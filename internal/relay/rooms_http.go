@@ -217,69 +217,8 @@ func writeRoomError(w http.ResponseWriter, err error) {
 	}
 }
 
-func (h *Hub) allowRoomCreate(ip, deviceID string) bool {
-	now := time.Now()
-	h.mu.RLock()
-	ipLim := h.roomCreateIPLimit
-	devLim := h.roomCreateDevLimit
-	h.mu.RUnlock()
-	if ipLim != nil && !ipLim.allow("ip:"+ip, now) {
-		return false
-	}
-	if devLim != nil && !devLim.allow("dev:"+deviceID, now) {
-		return false
-	}
-	return true
-}
-
-func (h *Hub) allowRoomMessage(deviceID string) bool {
-	h.mu.RLock()
-	lim := h.roomMsgDevLimit
-	h.mu.RUnlock()
-	return lim == nil || lim.allow("dev:"+deviceID, time.Now())
-}
-
-func (h *Hub) allowFileUploadStart(ip string, contentLen int64) bool {
-	now := time.Now()
-	h.mu.RLock()
-	cntLim := h.fileUploadCountLimit
-	byteLim := h.fileUploadBytesLimit
-	h.mu.RUnlock()
-	if cntLim != nil && !cntLim.allow("ip:"+ip, now) {
-		return false
-	}
-	if byteLim != nil && !byteLim.hasQuota("ip:"+ip, now) {
-		return false
-	}
-	if byteLim != nil && contentLen > 0 && contentLen > byteLim.limit {
-		return false
-	}
-	return true
-}
-
-func (h *Hub) makeUploadByteReserver(ip string) func(written int64) (func(), error) {
-	return func(written int64) (func(), error) {
-		h.mu.RLock()
-		byteLim := h.fileUploadBytesLimit
-		h.mu.RUnlock()
-		if byteLim == nil {
-			return func() {}, nil
-		}
-		now := time.Now()
-		key := "ip:" + ip
-		if !byteLim.reserveAmount(key, written, now) {
-			return nil, ErrUploadQuotaExceeded
-		}
-		return func() {
-			byteLim.refundAmount(key, written, now)
-		}, nil
-	}
-}
-
 func (h *Hub) requireRooms(w http.ResponseWriter) *RoomStore {
-	h.mu.RLock()
-	rs := h.rooms
-	h.mu.RUnlock()
+	rs := h.roomStore()
 	if rs == nil {
 		http.Error(w, "room hub not enabled", http.StatusNotImplemented)
 		return nil
@@ -310,21 +249,7 @@ func (h *Hub) pushRoomEvent(deviceIDs []string, excludeDeviceID, op string, payl
 	if err != nil {
 		return
 	}
-	env := Envelope{Op: op, Payload: raw}
-	h.mu.RLock()
-	targets := make([]*hubDaemon, 0, len(deviceIDs))
-	for _, id := range deviceIDs {
-		if id == "" || id == excludeDeviceID {
-			continue
-		}
-		if dm := h.daemons[id]; dm != nil {
-			targets = append(targets, dm)
-		}
-	}
-	h.mu.RUnlock()
-	for _, dm := range targets {
-		_ = dm.enqueue(env)
-	}
+	h.broadcastToDaemons(deviceIDs, excludeDeviceID, Envelope{Op: op, Payload: raw})
 }
 
 func memberDeviceIDs(members []RoomMemberRecord) []string {

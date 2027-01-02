@@ -49,14 +49,6 @@ type TunnelWSConn interface {
 // over an authenticated same-sovereignty E2EE tunnel.
 type TunnelWSHandler func(ctx context.Context, path string, conn TunnelWSConn)
 
-// SetTunnelWSHandler registers the handler for multiplexed bidirectional streams (e.g. PTY terminals)
-// opened by authenticated same-sovereignty desktop nodes.
-func (m *Manager) SetTunnelWSHandler(fn TunnelWSHandler) {
-	m.mu.Lock()
-	m.wsHandler = fn
-	m.mu.Unlock()
-}
-
 type tunnelWSPacket struct {
 	binary bool
 	data   []byte
@@ -167,9 +159,7 @@ func (m *Manager) dispatchWS(ctx context.Context, conn *websocket.Conn, sess *da
 		})
 		return
 	}
-	m.mu.RLock()
-	handler := m.wsHandler
-	m.mu.RUnlock()
+	handler := m.tunnelWSHandler()
 	if handler == nil {
 		work.Go(func() {
 			_ = m.sendEncryptedFrame(ctx, conn, sess, TunnelFrame{Type: "ws_close", ID: tf.ID, Error: "unavailable"})
