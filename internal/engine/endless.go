@@ -743,3 +743,13 @@ func (e *Engine) resumeWaitingParentLoop(ctx context.Context, sub store.Topic) {
 	e.tryDrainTopic(parentID)
 	e.continueEndlessIfActive(parentID, "", nil)
 }
+
+func (e *Engine) consumeEndlessGoalRefreshOpen(topicID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.endless.goalRefreshOpen[topicID] {
+		return false
+	}
+	delete(e.endless.goalRefreshOpen, topicID)
+	return true
+}

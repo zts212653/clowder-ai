@@ -114,7 +114,7 @@ func (s *Server) streamIngressReplies(w http.ResponseWriter, r *http.Request, lo
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.lifecycle.sseStopCh:
+		case <-s.sseStopChan():
 			return
 		case _, ok := <-ch:
 			if !ok {

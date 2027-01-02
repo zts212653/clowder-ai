@@ -86,10 +86,7 @@ func (e *Engine) PreviewRouting(ctx context.Context, topicID, content string) (R
 }
 
 func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult, error) {
-	e.mu.Lock()
-	reset := e.handover.resetPending
-	e.mu.Unlock()
-	if reset {
+	if e.isResetPending() {
 		return PostResult{}, errors.New("factory reset in progress")
 	}
 	content := strings.TrimSpace(in.Content)
@@ -620,12 +617,10 @@ func (e *Engine) PingHuman(ctx context.Context, in PingHumanInput) (PingHumanRes
 	// and persist immediately onto the active message so mid-turn inbox/notification jumps locate it right away.
 	var activeMsgID string
 	if fromID != "" {
-		e.mu.Lock()
-		if s := e.slots[slotKey{topicID: in.TopicID, agentID: fromID}]; s != nil && s.busy {
+		e.withBusySlot(in.TopicID, fromID, func(s *agentSlot) {
 			s.pingReason = reason
 			activeMsgID = s.activeMsgID
-		}
-		e.mu.Unlock()
+		})
 	}
 	if activeMsgID != "" {
 		_ = e.store.SetMessagePingReason(ctx, activeMsgID, reason)

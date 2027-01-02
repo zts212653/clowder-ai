@@ -139,15 +139,10 @@ func FormatSilentDuration(now time.Time, startedAt time.Time, lastEventAt *time.
 }
 
 func (e *Engine) snapshotActiveByTopic() map[string][]slotActivitySnapshot {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if len(e.slots) == 0 {
-		return nil
-	}
-	byTopic := map[string][]slotActivitySnapshot{}
-	for k, s := range e.slots {
-		if !s.busy {
-			continue
+	var byTopic map[string][]slotActivitySnapshot
+	e.forEachBusySlot(func(k slotKey, s *agentSlot) {
+		if byTopic == nil {
+			byTopic = map[string][]slotActivitySnapshot{}
 		}
 		var toolsCopy []string
 		if len(s.recentTools) > 0 {
@@ -163,7 +158,7 @@ func (e *Engine) snapshotActiveByTopic() map[string][]slotActivitySnapshot {
 			startedAt:   s.startedAt,
 			lastEventAt: s.lastEventAt,
 		})
-	}
+	})
 	for tid := range byTopic {
 		sort.Slice(byTopic[tid], func(i, j int) bool {
 			return byTopic[tid][i].agentID < byTopic[tid][j].agentID

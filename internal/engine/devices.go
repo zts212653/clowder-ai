@@ -42,12 +42,11 @@ func (e *Engine) ActiveDeviceTurnBinding(topicID, agentID string) (string, strin
 	if topicID == "" || agentID == "" {
 		return "", ""
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if s := e.slots[slotKey{topicID: topicID, agentID: agentID}]; s != nil && s.busy {
-		return s.activeDeviceID, s.activeDeviceThreadID
-	}
-	return "", ""
+	var devID, threadID string
+	e.withBusySlot(topicID, agentID, func(s *agentSlot) {
+		devID, threadID = s.activeDeviceID, s.activeDeviceThreadID
+	})
+	return devID, threadID
 }
 
 // DeviceOutboundRecord records an outbound same-sovereignty dispatch to another of the user's computers.

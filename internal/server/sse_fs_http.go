@@ -186,7 +186,7 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, subKey, ready
 		select {
 		case <-r.Context().Done():
 			return
-		case <-s.lifecycle.sseStopCh:
+		case <-s.sseStopChan():
 			pending.WriteString("event: server_handover\ndata: {}\n\n")
 			_ = flushPending()
 			return

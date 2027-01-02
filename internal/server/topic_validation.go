@@ -170,9 +170,7 @@ func (s *Server) validateTopicAgentEfforts(ctx context.Context, efforts map[stri
 }
 
 func (s *Server) supportedAgentEffortLevels(agent store.Agent) []string {
-	s.harnessState.mu.Lock()
-	cached := s.harnessState.cache
-	s.harnessState.mu.Unlock()
+	cached := s.cachedHarnesses()
 	return resolveHarnessEffortLevels(cached, agent.Adapter, agent.Model)
 }
 

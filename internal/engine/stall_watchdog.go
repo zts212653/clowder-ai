@@ -404,9 +404,7 @@ func (tr *turnRunner) notifyCoordinatorDM(content, logEvent string, parentOnly b
 		return
 	}
 	msg.RecipientAgentID, msg.Content = id, content
-	e.mu.Lock()
-	epoch := e.slotCoord.topicStopEpoch[dst.ID]
-	e.mu.Unlock()
+	epoch := e.topicStopEpochValue(dst.ID)
 	msg, err = e.store.CreateMessage(ctx, msg)
 	if err == nil {
 		e.broker.Publish(dst.ID, SSEEvent{Type: "message_created", Data: msg})

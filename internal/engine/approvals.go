@@ -353,9 +353,7 @@ func (e *Engine) resolveApprovalSender(ctx context.Context, topicID, rawFromAgen
 
 	sourceMsgID = strings.TrimSpace(rawSourceMsgID)
 	if fromID != "" {
-		e.mu.Lock()
-		activeMsgID, canDefer := e.activeApprovalHostLocked(slotKey{topicID: topicID, agentID: fromID})
-		e.mu.Unlock()
+		activeMsgID, canDefer := e.activeApprovalHost(topicID, fromID)
 		if activeMsgID != "" {
 			sourceMsgID = activeMsgID
 		}
@@ -364,35 +362,17 @@ func (e *Engine) resolveApprovalSender(ctx context.Context, topicID, rawFromAgen
 	return fromID, fromName, sourceMsgID, deferDecision, nil
 }
 
-// activeApprovalHostLocked resolves the currently executing public/local turn for (topic, agent).
-// A local slot blocked in waitForPredecessorSlots has activeMsgID == "", so an active draining
-// remoteSlot takes precedence and never binds a predecessor's card to a queued successor turn.
-func (e *Engine) activeApprovalHostLocked(key slotKey) (msgID string, deferDecision bool) {
-	if s := e.slots[key]; s != nil && s.busy && s.activeMsgID != "" {
-		return s.activeMsgID, s.active != nil && !s.finalizing && s.effectiveChannel() == store.ChannelPublic
-	}
-	list := e.remoteSlots[key]
-	for i := len(list) - 1; i >= 0; i-- {
-		if rs := list[i]; rs != nil && normalizeChannel(rs.channel) == store.ChannelPublic {
-			return strings.TrimSpace(rs.messageID), true
-		}
-	}
-	return "", false
-}
-
 func (e *Engine) isApprovalHostStillRunning(topicID, agentID string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	_, canDefer := e.activeApprovalHostLocked(slotKey{topicID: topicID, agentID: agentID})
+	_, canDefer := e.activeApprovalHost(topicID, agentID)
 	return canDefer
 }
 
 func (e *Engine) markSlotProposedApproval(topicID, agentID string) {
-	e.mu.Lock()
-	if s := e.slots[slotKey{topicID: topicID, agentID: agentID}]; s != nil && s.busy && s.activeMsgID != "" {
-		s.proposedApproval = true
-	}
-	e.mu.Unlock()
+	e.withBusySlot(topicID, agentID, func(s *agentSlot) {
+		if s.activeMsgID != "" {
+			s.proposedApproval = true
+		}
+	})
 }
 
 func (e *Engine) publishDeferredApprovalByID(ctx context.Context, topicID, approvalID, finalMsgID string) (store.Approval, bool) {
@@ -671,11 +651,9 @@ func (e *Engine) finalizeCreatedApproval(
 		e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: cardMsg})
 	}
 	if fromID != "" {
-		e.mu.Lock()
-		if s := e.slots[slotKey{topicID: tp.ID, agentID: fromID}]; s != nil && s.busy {
+		e.withBusySlot(tp.ID, fromID, func(s *agentSlot) {
 			s.proposedApproval = true
-		}
-		e.mu.Unlock()
+		})
 	}
 
 	// Surface topic attention status (same lifecycle rule as PingHuman).

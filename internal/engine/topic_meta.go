@@ -80,12 +80,7 @@ func (e *Engine) SetTopicEndlessGoal(ctx context.Context, topicID, fromAgentID, 
 			return tp, false, errors.New("仅本话题统筹成员可首次起草无穷模式目标")
 		}
 		source := strings.TrimSpace(tp.EndlessGoalSource)
-		e.mu.Lock()
-		allowOverwrite := source == store.EndlessGoalSourceAgent && e.endless.goalRefreshOpen[topicID]
-		if allowOverwrite {
-			delete(e.endless.goalRefreshOpen, topicID)
-		}
-		e.mu.Unlock()
+		allowOverwrite := source == store.EndlessGoalSourceAgent && e.consumeEndlessGoalRefreshOpen(topicID)
 		if (strings.TrimSpace(tp.EndlessGoal) != "" || source != "") && !allowOverwrite {
 			return tp, false, nil
 		}

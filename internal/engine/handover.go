@@ -463,3 +463,62 @@ func (e *Engine) RegisterRestartTurns(turns []PlannedRestartTurn) {
 		e.plannedRestart.pending[slotKey{turn.TopicID, turn.AgentID}] = turn
 	}
 }
+
+func (e *Engine) withBusySlot(topicID, agentID string, fn func(*agentSlot)) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.slots[slotKey{topicID: topicID, agentID: agentID}]
+	if s == nil || !s.busy {
+		return false
+	}
+	fn(s)
+	return true
+}
+
+func (e *Engine) forEachBusySlot(fn func(slotKey, *agentSlot)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for k, s := range e.slots {
+		if s != nil && s.busy {
+			fn(k, s)
+		}
+	}
+}
+
+func (e *Engine) topicStopEpochValue(topicID string) uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.slotCoord.topicStopEpoch[topicID]
+}
+
+func (e *Engine) isResetPending() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.handover.resetPending
+}
+
+func (e *Engine) setSlotActiveRoute(s *agentSlot, adapter, accountID string) {
+	e.mu.Lock()
+	s.activeAdapter = strings.ToLower(strings.TrimSpace(adapter))
+	s.activeAccountID = strings.TrimSpace(accountID)
+	e.mu.Unlock()
+}
+
+// activeApprovalHost resolves the currently executing public/local turn for (topic, agent).
+// A local slot blocked in waitForPredecessorSlots has activeMsgID == "", so an active draining
+// remoteSlot takes precedence and never binds a predecessor's card to a queued successor turn.
+func (e *Engine) activeApprovalHost(topicID, agentID string) (msgID string, deferDecision bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	key := slotKey{topicID: topicID, agentID: agentID}
+	if s := e.slots[key]; s != nil && s.busy && s.activeMsgID != "" {
+		return s.activeMsgID, s.active != nil && !s.finalizing && s.effectiveChannel() == store.ChannelPublic
+	}
+	list := e.remoteSlots[key]
+	for i := len(list) - 1; i >= 0; i-- {
+		if rs := list[i]; rs != nil && normalizeChannel(rs.channel) == store.ChannelPublic {
+			return strings.TrimSpace(rs.messageID), true
+		}
+	}
+	return "", false
+}

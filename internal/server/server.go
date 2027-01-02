@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -377,19 +376,9 @@ func (s *Server) onTurnSuccess(agent store.Agent) {
 		return
 	}
 	adapter := strings.TrimSpace(agent.Adapter)
-	s.harnessState.mu.Lock()
-	for i, h := range s.harnessState.cache {
-		if h.AuthStatus == runtime.AuthStateLoggedOut && strings.EqualFold(h.ID, adapter) {
-			// Readers may still hold the previous snapshot.
-			cache := slices.Clone(s.harnessState.cache)
-			cache[i].AuthStatus, cache[i].AuthDetail, cache[i].AuthAccount = runtime.AuthStateUnknown, "", ""
-			s.harnessState.cache = cache
-			s.harnessState.mu.Unlock()
-			s.triggerAsyncHarnessRefresh(true, 12*time.Second)
-			return
-		}
+	if s.clearLoggedOutHarnessCache(adapter) {
+		s.triggerAsyncHarnessRefresh(true, 12*time.Second)
 	}
-	s.harnessState.mu.Unlock()
 }
 
 func (s *Server) SetVersion(v string) {

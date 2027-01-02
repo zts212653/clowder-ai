@@ -340,24 +340,11 @@ func (s *Server) workingTopicsByAdapter(ctx context.Context) map[string][]cliupd
 }
 
 func (s *Server) runAsyncCLIProbe(timeout time.Duration, fn func(context.Context)) {
-	s.lifecycle.mu.Lock()
-	if s.lifecycle.closed {
-		s.lifecycle.mu.Unlock()
-		return
-	}
-	parent := s.lifecycle.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
-	s.lifecycle.bgWG.Add(1)
-	s.lifecycle.mu.Unlock()
-
-	go func() {
-		defer s.lifecycle.bgWG.Done()
+	s.goBackground(false, func(parent context.Context) {
 		ctx, cancel := context.WithTimeout(parent, timeout)
 		defer cancel()
 		fn(ctx)
-	}()
+	})
 }
 
 func (s *Server) handleGetCLIUpdates(w http.ResponseWriter, r *http.Request) {

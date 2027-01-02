@@ -171,17 +171,9 @@ func (s *Server) handleBrowserConfig(w http.ResponseWriter, r *http.Request) {
 // like triggerAsyncHarnessRefresh so Server.Close waits for it and a closed
 // server never resurrects the MCP registration.
 func (s *Server) scheduleBrowserAutoRegister() {
-	s.lifecycle.mu.Lock()
-	if s.lifecycle.closed {
-		s.lifecycle.mu.Unlock()
-		return
-	}
-	s.lifecycle.bgWG.Add(1)
-	s.lifecycle.mu.Unlock()
-	go func() {
-		defer s.lifecycle.bgWG.Done()
+	s.goBackground(false, func(context.Context) {
 		s.autoRegisterBrowserMCP()
-	}()
+	})
 }
 
 func (s *Server) autoRegisterBrowserMCP() {

@@ -21,9 +21,7 @@ func (s *Server) resolveCanonicalModel(adapter, model string) string {
 	if adapter == "" || model == "" {
 		return model
 	}
-	s.harnessState.mu.Lock()
-	cached := s.harnessState.cache
-	s.harnessState.mu.Unlock()
+	cached := s.cachedHarnesses()
 	if _, res, ok := runtime.ResolveEffectiveModel(cached, adapter, model); ok && res.CanonicalID != "" {
 		return res.CanonicalID
 	}
@@ -100,21 +98,7 @@ func (s *Server) usageBillingResolver() usage.BillingResolver {
 
 func (s *Server) usageContext(ctx context.Context) context.Context {
 	ctx = usage.WithBillingResolver(ctx, s.usageBillingResolver())
-	s.harnessState.mu.Lock()
-	cached, ch := s.harnessState.cache, s.harnessState.inFlight
-	s.harnessState.mu.Unlock()
-	if len(cached) == 0 && ch != nil {
-		timer := time.NewTimer(2 * time.Second)
-		select {
-		case <-ch:
-			s.harnessState.mu.Lock()
-			cached = s.harnessState.cache
-			s.harnessState.mu.Unlock()
-		case <-ctx.Done():
-		case <-timer.C:
-		}
-		timer.Stop()
-	}
+	cached := s.waitCachedHarnesses(ctx, 2*time.Second)
 	byAdapter := make(map[string][]runtime.ModelOption, len(cached))
 	for _, h := range cached {
 		if id := strings.ToLower(strings.TrimSpace(h.ID)); id != "" && len(h.ModelOptions) > 0 {

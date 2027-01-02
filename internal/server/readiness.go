@@ -515,17 +515,7 @@ func (s *Server) scheduleQuotaCooldownExpiry(key agentQuotaFailureKey, recordedA
 	if s == nil || delay <= 0 {
 		return
 	}
-	s.lifecycle.mu.Lock()
-	if s.lifecycle.closed {
-		s.lifecycle.mu.Unlock()
-		return
-	}
-	lifeCtx := s.lifecycle.ctx
-	s.lifecycle.bgWG.Add(1)
-	s.lifecycle.mu.Unlock()
-
-	go func() {
-		defer s.lifecycle.bgWG.Done()
+	s.goBackground(false, func(lifeCtx context.Context) {
 		wait := delay
 		for {
 			timer := time.NewTimer(wait)
@@ -556,7 +546,7 @@ func (s *Server) scheduleQuotaCooldownExpiry(key agentQuotaFailureKey, recordedA
 			}
 			return
 		}
-	}()
+	})
 }
 
 // ReportAgentQuotaExhausted records a confirmed runtime quota-exhaustion failure for an agent.

@@ -65,12 +65,11 @@ func (e *Engine) ActiveFriendTurnBinding(topicID, agentID string) (string, strin
 	if topicID == "" || agentID == "" {
 		return "", ""
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if s := e.slots[slotKey{topicID: topicID, agentID: agentID}]; s != nil && s.busy {
-		return s.activeFriendDeviceID, s.activeFriendThreadID
-	}
-	return "", ""
+	var devID, threadID string
+	e.withBusySlot(topicID, agentID, func(s *agentSlot) {
+		devID, threadID = s.activeFriendDeviceID, s.activeFriendThreadID
+	})
+	return devID, threadID
 }
 
 func (e *Engine) formatExternalEventPromptForLocale(m store.Message, loc i18n.Locale) string {

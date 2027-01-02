@@ -253,11 +253,15 @@ func (s *Server) startAuto() {
 		s.scheduleAutoLocked()
 		return
 	}
+	_, doneBg, bgErr := s.acquireBackground(false)
+	if bgErr != nil {
+		a.active = nil
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), autoGroupSafetyTimeout)
 	a.running, a.cancel = project, cancel
-	s.lifecycle.bgWG.Add(1)
 	go func() {
-		defer s.lifecycle.bgWG.Done()
+		defer doneBg()
 		defer cancel()
 		ran, err := s.runAuto(ctx, project, ids)
 		s.suggestState.mu.Lock()

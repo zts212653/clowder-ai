@@ -68,10 +68,7 @@ func (tr *turnRunner) setSlotActiveRoute(adapter, accountID string) {
 	if tr.e == nil || tr.slot == nil {
 		return
 	}
-	tr.e.mu.Lock()
-	tr.slot.activeAdapter = strings.ToLower(strings.TrimSpace(adapter))
-	tr.slot.activeAccountID = strings.TrimSpace(accountID)
-	tr.e.mu.Unlock()
+	tr.e.setSlotActiveRoute(tr.slot, adapter, accountID)
 }
 
 // routeMatchesPersistedSession checks whether nextRoute can safely resume the

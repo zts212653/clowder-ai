@@ -692,10 +692,7 @@ func (s *Server) runServerSelfUpdate(mgr *serverUpdateManager, exePath, curVer, 
 }
 
 func (s *Server) finishSelfUpdateHandover(mgr *serverUpdateManager, exePath, tag string) {
-	s.lifecycle.handoverMu.RLock()
-	hoFn := s.lifecycle.handoverFn
-	s.lifecycle.handoverMu.RUnlock()
-	if hoFn != nil {
+	if hoFn := s.handoverHook(); hoFn != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		_, hoErr := hoFn(ctx, HandoverRequest{ExePath: exePath, Reason: "web ui update " + tag})
 		cancel()
@@ -717,10 +714,7 @@ func (s *Server) finishSelfUpdateHandover(mgr *serverUpdateManager, exePath, tag
 	}
 
 	// No hot handover handler registered (e.g. Windows or test server): arm automatic idle restart if available.
-	s.lifecycle.handoverMu.RLock()
-	deferFn := s.lifecycle.deferRestartFn
-	s.lifecycle.handoverMu.RUnlock()
-	if deferFn != nil {
+	if deferFn := s.deferRestartHook(); deferFn != nil {
 		_, _ = deferFn(context.Background(), DeferRestartRequest{
 			TargetVersion: tag,
 			CLIBinPath:    exePath,
