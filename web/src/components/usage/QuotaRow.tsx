@@ -337,6 +337,48 @@ function QuotaAccountRow({
     .filter(Boolean)
     .join(" ");
 
+  const actionsNode = (
+    <div className="usage-quota-acts">
+      {canSwitch && (
+        <button
+          type="button"
+          className="btn subtle btn-sm usage-quota-switch-btn"
+          disabled={ctx.switchingId === card.accountId}
+          onClick={() => ctx.onSwitchAccount(card)}
+        >
+          {ctx.switchingId === card.accountId ? L("切换中", "Switching") : L("切号", "Switch")}
+        </button>
+      )}
+      {hasTrend && (
+        <button
+          type="button"
+          className={`icon-btn${showTrend ? " is-active" : ""}`}
+          title={trendLabel}
+          aria-label={trendLabel}
+          aria-expanded={showTrend}
+          onClick={() => setTrendOpen(!trendOpen)}
+        >
+          <ChartLine size={14} />
+        </button>
+      )}
+      {manage && (
+        <button type="button" className="icon-btn" title={manage.label} aria-label={manage.label} onClick={manage.open}>
+          <Settings size={14} />
+        </button>
+      )}
+      <button
+        type="button"
+        className="icon-btn"
+        title={[refreshLabel, ...freshness].join(" · ")}
+        aria-label={refreshLabel}
+        onClick={() => ctx.onRefreshQuota(card.provider, card.accountId)}
+        disabled={ctx.isRefreshing(card)}
+      >
+        <RefreshSpinner active={ctx.isRefreshing(card)} size={14} />
+      </button>
+    </div>
+  );
+
   return (
     <div className="usage-quota-row-wrap" id={card.accountId ? "quota-" + card.accountId : undefined}>
       <div
@@ -363,49 +405,14 @@ function QuotaAccountRow({
               </span>
               {mode === "single" && card.plan && <span className="usage-quota-plan" title={card.plan}>{card.plan}</span>}
               {showActiveBadge && <span className="usage-quota-active-pill">{L("当前", "Active")}</span>}
+              {!subText && actionsNode}
             </div>
-            <div className="usage-quota-sub-row">
-              <span className="usage-quota-acct" title={ctx.maskAccounts ? undefined : subText}>{subText}</span>
-              <div className="usage-quota-acts">
-                {canSwitch && (
-                  <button
-                    type="button"
-                    className="btn subtle btn-sm usage-quota-switch-btn"
-                    disabled={ctx.switchingId === card.accountId}
-                    onClick={() => ctx.onSwitchAccount(card)}
-                  >
-                    {ctx.switchingId === card.accountId ? L("切换中", "Switching") : L("切号", "Switch")}
-                  </button>
-                )}
-                {hasTrend && (
-                  <button
-                    type="button"
-                    className={`icon-btn${showTrend ? " is-active" : ""}`}
-                    title={trendLabel}
-                    aria-label={trendLabel}
-                    aria-expanded={showTrend}
-                    onClick={() => setTrendOpen(!trendOpen)}
-                  >
-                    <ChartLine size={14} />
-                  </button>
-                )}
-                {manage && (
-                  <button type="button" className="icon-btn" title={manage.label} aria-label={manage.label} onClick={manage.open}>
-                    <Settings size={14} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title={[refreshLabel, ...freshness].join(" · ")}
-                  aria-label={refreshLabel}
-                  onClick={() => ctx.onRefreshQuota(card.provider, card.accountId)}
-                  disabled={ctx.isRefreshing(card)}
-                >
-                  <RefreshSpinner active={ctx.isRefreshing(card)} size={14} />
-                </button>
+            {subText && (
+              <div className="usage-quota-sub-row">
+                <span className="usage-quota-acct" title={ctx.maskAccounts ? undefined : subText}>{subText}</span>
+                {actionsNode}
               </div>
-            </div>
+            )}
           </div>
         </div>
         <QuotaCells card={card} mode={mode} pool={pool} fullAccount={fullAccount} ctx={ctx} />
