@@ -39,7 +39,7 @@ type worktreeEntryView struct {
 	Branch         string              `json:"branch"`
 	Head           string              `json:"head,omitempty"`
 	IsMain         bool                `json:"isMain"`
-	Lifecycle      string              `json:"lifecycle"` // "" (summary) | main | working | dirty | unmerged | merged | locked | check_failed
+	Lifecycle      string              `json:"lifecycle"` // "" (summary) | main | working | dirty | unmerged | merged | no_commits | locked | check_failed
 	Removable      bool                `json:"removable"`
 	Prunable       bool                `json:"prunable,omitempty"`
 	TopicID        string              `json:"topicId,omitempty"`
@@ -475,18 +475,41 @@ func classifyWorktreeLifecycle(
 			return state, false
 		}
 	}
-	if w.Head != "" && strings.Trim(w.Head, "0") != "" && (w.Head == mainWT.Head || (remoteBaseHead != "" && w.Head == remoteBaseHead)) {
-		return "merged", true
+	if w.Head == "" || strings.Trim(w.Head, "0") == "" || (w.Head != mainWT.Head && (remoteBaseHead == "" || w.Head != remoteBaseHead)) {
+		mergeErr := mainAncestor(ctx, mainWT.Path, w.Head, mainWT.Head, remoteBase)
+		var exitErr *exec.ExitError
+		if errors.As(mergeErr, &exitErr) && exitErr.ExitCode() == 1 {
+			return "unmerged", false
+		}
+		if mergeErr != nil {
+			return "check_failed", false
+		}
 	}
-	mergeErr := mainAncestor(ctx, mainWT.Path, w.Head, mainWT.Head, remoteBase)
-	var exitErr *exec.ExitError
-	if mergeErr == nil {
-		return "merged", true
+	if neverCommitted(ctx, w) {
+		return "no_commits", true
 	}
-	if errors.As(mergeErr, &exitErr) && exitErr.ExitCode() == 1 {
-		return "unmerged", false
+	return "merged", true
+}
+
+// neverCommitted tells a worktree that only ever followed other refs from one whose work landed in
+// main; both are ancestors of main. The reflog must reach back to creation, else the answer is no.
+func neverCommitted(ctx context.Context, w parsedWorktree) bool {
+	ref := "refs/heads/" + w.Branch
+	if w.Detached {
+		ref = "HEAD"
 	}
-	return "check_failed", false
+	raw, err := runGit(ctx, w.Path, "log", "-g", "--format=%gs", ref, "--")
+	if err != nil || len(raw) == 0 {
+		return false
+	}
+	moves := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	first := moves[len(moves)-1]
+	if w.Detached && first != "" || !w.Detached && !strings.HasPrefix(first, "branch: Created from ") {
+		return false
+	}
+	return !slices.ContainsFunc(moves[:len(moves)-1], func(m string) bool {
+		return !strings.HasPrefix(m, "reset: ") && !strings.HasPrefix(m, "rebase") && !strings.HasPrefix(m, "checkout: ") && !strings.HasSuffix(m, ": Fast-forward")
+	})
 }
 
 func sortWorktreeEntries(entries []worktreeEntryView) {
@@ -495,7 +518,7 @@ func sortWorktreeEntries(entries []worktreeEntryView) {
 		switch lc {
 		case "working":
 			return 0
-		case "pending", "dirty", "unmerged":
+		case "pending", "dirty", "unmerged", "no_commits":
 			return 1
 		case "merged":
 			return 2

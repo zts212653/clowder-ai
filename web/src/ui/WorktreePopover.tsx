@@ -1,6 +1,6 @@
 import { api, ApiError, type PRHint, type RemoveWorktreesResult } from "../lib/api";
 import { branchReceipt, WorktreePRHint } from "./WorktreePRHint";
-import { confirmedPaths, mergeWorktreeDetail, nextWorktreeRequestSeq, pickCurrentTopicWorktree, selectedRepository, verifiedHeads, worktreeKey } from "../lib/worktree";
+import { confirmedPaths, isBulkRemovable, mergeWorktreeDetail, nextWorktreeRequestSeq, pickCurrentTopicWorktree, selectedRepository, verifiedHeads, worktreeKey } from "../lib/worktree";
 import { relayClient } from "../lib/relayClient";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -318,11 +318,11 @@ function deriveRepoWorktreeSlices(activeRepo: ProjectWorktrees, filter: Worktree
   const derived = activeRepo.worktrees.filter((w) => !w.isMain);
   const currentTopicWt = pickCurrentTopicWorktree(derived, mainWt);
   const activeCount = derived.filter((w) => w.agents.some((a) => a.working)).length;
-  const removableList = derived.filter((w) => w.removable);
+  const removableList = derived.filter(isBulkRemovable);
   const peerWorkingAgents = collectPeerWorkingAgents(activeRepo.worktrees, currentTopicWt?.path, agents);
   const filteredDerived = derived.filter((w) => {
     if (filter === "active") return w.agents.some((a) => a.working);
-    if (filter === "removable") return w.removable;
+    if (filter === "removable") return isBulkRemovable(w);
     return true;
   });
   return { mainWt, derived, currentTopicWt, activeCount, removableList, peerWorkingAgents, filteredDerived };
@@ -400,7 +400,7 @@ export function WorktreePopover({
   const cleanAllPaths = confirmedPaths(st.cleanAllKeys, slices.removableList);
   // Drop stale confirmations for good, so a later refresh cannot bring them back.
   if (st.cleanAllKeys && !cleanAllPaths) st.setCleanAllKeys(null);
-  if (st.confirmKey && !confirmedPaths([st.confirmKey], slices.removableList)) st.setConfirmKey(null);
+  if (st.confirmKey && !confirmedPaths([st.confirmKey], slices.derived.filter((w) => w.removable))) st.setConfirmKey(null);
 
   const handleRemove = async (paths: string[]) => {
     if (!st.activeRepo || paths.length === 0 || st.busyPath) return;

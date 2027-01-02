@@ -69,7 +69,7 @@ export function needsConfirmation(e: StorageEntry) {
 }
 
 export function isReviewEntry(e: StorageEntry, snap?: StorageSnapshot) {
-  return Boolean(e.cleanKind && (needsConfirmation(e) || isOpenPRWorktree(e) || e.cleanKind === "keep_branch_worktree" || e.cleanKind === "shared_go_cache") && !isEntryCached(e, snap));
+  return Boolean(e.cleanKind && (needsConfirmation(e) || isOpenPRWorktree(e) || e.lifecycle === "no_commits" || e.cleanKind === "keep_branch_worktree" || e.cleanKind === "shared_go_cache") && !isEntryCached(e, snap));
 }
 
 export function cleanableStorageCount(entries: StorageEntry[], snap?: StorageSnapshot) {

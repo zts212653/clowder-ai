@@ -10,7 +10,7 @@ import type {
   WorktreeEntry,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { canBrowseWorktree, worktreeKey } from "../lib/worktree";
+import { canBrowseWorktree, isBulkRemovable, worktreeKey } from "../lib/worktree";
 import { AVATAR_SIZE, AgentAvatar } from "./AgentAvatar";
 import { shortenHomePath } from "../lib/fileRef";
 import { RefreshSpinner, WorkingIndicator } from "./WorkingIndicator";
@@ -42,6 +42,9 @@ function WorktreeRowTag({ wt }: { wt: WorktreeEntry }) {
         {wt.prNumber ? L("已合入 #", "Merged #") + wt.prNumber : L("已合并", "Merged")}
       </span>
     );
+  }
+  if (wt.lifecycle === "no_commits") {
+    return <span className="wt-tag is-empty">{L("无提交", "No commits")}</span>;
   }
   if (wt.lifecycle === "locked" || wt.lifecycle === "check_failed") {
     return (
@@ -128,7 +131,7 @@ function WorktreeRowRightControls({
             type="button"
             className="wt-ico-btn is-danger"
             disabled={isBusy}
-            title={L("移除已合并的 worktree", "Remove merged worktree")}
+            title={L("移除 worktree", "Remove worktree")}
             aria-label={L(`移除 ${wt.branch}`, `Remove ${wt.branch}`)}
             onClick={(e) => {
               e.stopPropagation();
@@ -140,12 +143,12 @@ function WorktreeRowRightControls({
         )}
       </span>
 
-      {wt.removable && !isConfirming && (
+      {isBulkRemovable(wt) && !isConfirming && (
         <button
           type="button"
           className="wt-orphan-btn"
           disabled={isBusy}
-          title={L("移除已合并的 worktree", "Remove merged worktree")}
+          title={L("移除 worktree", "Remove worktree")}
           aria-label={L(`移除 ${wt.branch}`, `Remove ${wt.branch}`)}
           onClick={(e) => {
             e.stopPropagation();

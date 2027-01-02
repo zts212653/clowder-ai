@@ -75,7 +75,7 @@ function targetRiskSummary(e: StorageEntry, warnings: Record<string, string>, L:
     return L("分离 HEAD · 独有提交可能失去引用", "Detached HEAD · Unique commits may lose their reference");
   }
   if (e.cleanKind === "merged_worktree") {
-    return L("复核后尝试删除已合并分支", "Try deleting verified merged branch");
+    return L("复核后尝试删除本地分支", "Try deleting the local branch after checks");
   }
   if (e.group === "worktrees") {
     return L("移除工作树，保留本地分支", "Remove worktree and keep local branch");

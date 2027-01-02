@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -61,9 +62,11 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 	mustRunGit(t, mainRepo, "commit", "-m", "initial")
 	mustRunGit(t, mainRepo, "remote", "add", "origin", "https://github.com/acme/demo-repo.git")
 
-	// 1. Clean merged worktree (points to main HEAD, no edits -> removable)
+	// 1. Clean merged worktree (its commit landed in main -> removable)
 	wtMerged := filepath.Join(base, "demo-repo-merged")
 	mustRunGit(t, mainRepo, "worktree", "add", wtMerged, "-b", "fix/already-merged", "main")
+	mustRunGit(t, wtMerged, "commit", "--allow-empty", "-m", "done")
+	mustRunGit(t, mainRepo, "merge", "--ff-only", "fix/already-merged")
 
 	// 2. Unmerged worktree with a new commit (pending -> not removable)
 	wtPending := filepath.Join(base, "demo-repo-pending")
@@ -349,6 +352,40 @@ func TestWorktreeContainerVisibility(t *testing.T) {
 	projects = projects[:len(projects)-1]
 	mustRunGit(t, parent, "init", "-b", "main", dir)
 	check(0)
+}
+
+func TestWorktreeWithoutCommitsIsNotMerged(t *testing.T) {
+	t.Parallel()
+	repo := filepath.Join(t.TempDir(), "repo")
+	mustRunGit(t, filepath.Dir(repo), "init", "-b", "main", repo)
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "base")
+	add := func(name string, args ...string) string {
+		path := repo + "-" + name
+		mustRunGit(t, repo, append([]string{"worktree", "add", path}, args...)...)
+		return path
+	}
+	add("fresh", "-b", "fresh")
+	synced := add("synced", "-b", "synced")
+	add("detached", "--detach")
+	expired := add("expired", "-b", "expired")
+	merged := add("merged", "-b", "merged")
+	mustRunGit(t, merged, "commit", "--allow-empty", "-m", "work")
+	mustRunGit(t, repo, "merge", "--ff-only", "merged")
+	mustRunGit(t, synced, "rebase", "main")
+	mustRunGit(t, expired, "reflog", "expire", "--expire=all", "refs/heads/expired")
+
+	views := new(Server).inspectRepos(t.Context(), []store.Project{{ID: "p", Path: repo}}, "tp")
+	got := map[string]string{}
+	for _, w := range views[0].Worktrees {
+		if !w.IsMain && !w.Removable {
+			t.Errorf("%s is not removable", w.DirName)
+		}
+		got[strings.TrimPrefix(w.DirName, "repo-")] = w.Lifecycle
+	}
+	want := map[string]string{"repo": "main", "fresh": "no_commits", "synced": "no_commits", "detached": "no_commits", "expired": "merged", "merged": "merged"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("lifecycles = %v, want %v", got, want)
+	}
 }
 
 func TestCanonicalPathSkipsEvalSymlinksForUNC(t *testing.T) {

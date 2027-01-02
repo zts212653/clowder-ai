@@ -242,7 +242,8 @@
   flex-shrink: 0;
 }
 
-.wt-tag.is-main {
+.wt-tag.is-main,
+.wt-tag.is-empty {
   background: var(--hover);
   color: var(--ink-3);
 }
