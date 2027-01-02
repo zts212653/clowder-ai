@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Message } from "../src/lib/api.ts";
 import {
+  appendImageWidthParam,
   collectTopicImages,
   snapshotTitle,
   isToolSnapshot,
@@ -9,6 +10,8 @@ import {
   resolveLightboxGallery,
   resolveMarkdownImageSrc,
 } from "../src/lib/topicImages.ts";
+import { hydrateSlimTopics } from "../src/lib/api/topics.ts";
+import { hydrateSlimGroupsSnapshot } from "../src/lib/api/groups.ts";
 
 function makeMessage(partial: Partial<Message>): Message {
   return {
@@ -221,4 +224,50 @@ test("resolveMarkdownImageSrc and collectTopicImages block local/api media when 
       "/api/v1/topics/t1/file?path=docs%2Flocal-ok.png&raw=1",
     ],
   );
+});
+
+test("appendImageWidthParam appends w only to resizable local image endpoints", () => {
+  const cases: [string, number, string][] = [
+    ["/api/v1/topics/t1/attachments/a1", 1280, "/api/v1/topics/t1/attachments/a1?w=1280"],
+    ["/api/v1/attachments/a1", 640, "/api/v1/attachments/a1?w=640"],
+    ["/api/v1/topics/t1/file?path=docs%2Fshot.png&raw=1", 1280, "/api/v1/topics/t1/file?path=docs%2Fshot.png&raw=1&w=1280"],
+    ["/api/v1/topics/t1/attachments/a1?w=320", 1280, "/api/v1/topics/t1/attachments/a1?w=320"],
+    ["/api/v1/topics/t1/attachments/a1?download=1", 1280, "/api/v1/topics/t1/attachments/a1?download=1"],
+    ["/api/v1/topics/t1/file?path=diagram.svg&raw=1", 1280, "/api/v1/topics/t1/file?path=diagram.svg&raw=1"],
+    ["/api/v1/topics/t1/file?path=anim.gif&raw=1", 1280, "/api/v1/topics/t1/file?path=anim.gif&raw=1"],
+    ["https://example.com/a.png", 1280, "https://example.com/a.png"],
+    ["data:image/png;base64,AAA", 1280, "data:image/png;base64,AAA"],
+  ];
+  for (const [input, w, expected] of cases) {
+    assert.equal(appendImageWidthParam(input, w), expected);
+  }
+});
+
+test("hydrateSlimTopics and hydrateSlimGroupsSnapshot restore omitted defaults and avatar refs", () => {
+  const topics = hydrateSlimTopics(
+    [{ id: "t1", title: "Slim", status: "idle", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", projectIds: ["p1"] }],
+    [{ id: "p1", name: "Proj", path: "/tmp/p1", createdAt: "2026-01-01T00:00:00Z" }],
+  );
+  assert.equal(topics[0].statusNote, "");
+  assert.equal(topics[0].lastReadSeq, 0);
+  assert.equal(topics[0].unreadCount, 0);
+  assert.equal(topics[0].pinned, false);
+  assert.equal(topics[0].archived, false);
+  assert.deepEqual(topics[0].preferredAgentIds, []);
+  assert.equal(topics[0].projects[0]?.id, "p1");
+
+  const snap = hydrateSlimGroupsSnapshot({
+    myDeviceId: "me",
+    avatars: { av0: "data:image/png;base64,AAA" },
+    groups: [
+      {
+        id: "g1", topicId: "t1", hubUrl: "", name: "G", epoch: 1, lastSyncedSeq: 0,
+        myCatIds: [], wakePolicy: "all", createdAt: "", updatedAt: "",
+        members: [{ groupId: "g1", deviceId: "me", displayName: "Me", avatar: "@av0", online: true, joinedAt: "", cats: [{ id: "c1", name: "C", avatar: "@av0" }] }],
+      },
+    ],
+  });
+  assert.equal("avatars" in snap, false);
+  assert.equal(snap.groups[0].members[0].avatar, "data:image/png;base64,AAA");
+  assert.equal(snap.groups[0].members[0].cats[0].avatar, "data:image/png;base64,AAA");
 });

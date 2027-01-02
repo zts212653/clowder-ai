@@ -64,10 +64,12 @@ function useAppTopicCoordination(params: {
   windowState: ReturnType<typeof useDesktopWindowAndBadges>;
   activeTopic: Topic | null;
   viewingActiveChat: boolean;
+  isActiveSocialChat: boolean;
+  socialHasAlerts: boolean;
   isInSocialSpace: () => boolean;
   openTopicById: (id: string, topicHint?: Pick<Topic, "externalKey"> | null) => void;
 }) {
-  const { nav, workspace, prefs, modals, extras, windowState, activeTopic, viewingActiveChat, isInSocialSpace, openTopicById } = params;
+  const { nav, workspace, prefs, modals, extras, windowState, activeTopic, viewingActiveChat, isActiveSocialChat, socialHasAlerts, isInSocialSpace, openTopicById } = params;
   const streamCallbacksRef = useRef<{
     scheduleWorktreeRefresh: (topicId: string | null) => void;
     onTopicUpdated: (updated: Topic) => void;
@@ -124,6 +126,13 @@ function useAppTopicCoordination(params: {
   useEffect(() => {
     if (needsWorks) workspace.ensureWorksLoaded();
   }, [needsWorks, workspace.ensureWorksLoaded]);
+
+  const needsSocialAvatars = Boolean(
+    nav.friendsOpen || isActiveSocialChat || workbench.sceneOpen || socialHasAlerts,
+  );
+  useEffect(() => {
+    if (needsSocialAvatars) extras.ensureSocialAvatarsLoaded();
+  }, [needsSocialAvatars, extras.ensureSocialAvatarsLoaded]);
 
   const { setFocusComposerTick } = workbench;
   const { setInboxOpen } = nav;
@@ -330,7 +339,10 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
   }, [modals.searchOpen, modals.settingsOpen, nav.setInboxOpen]);
 
   const coord = useAppTopicCoordination({
-    nav, workspace, prefs, modals, extras, windowState, activeTopic, viewingActiveChat, isInSocialSpace, openTopicById,
+    nav, workspace, prefs, modals, extras, windowState, activeTopic, viewingActiveChat,
+    isActiveSocialChat,
+    socialHasAlerts: socialHub.friendsBadgeSummary.unreadMessages > 0 || socialHub.friendsBadgeSummary.hasAttention,
+    isInSocialSpace, openTopicById,
   });
 
   return {

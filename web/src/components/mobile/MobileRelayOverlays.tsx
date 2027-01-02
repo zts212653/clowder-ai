@@ -24,7 +24,9 @@ import type { EvolutionDetailOpenOptions } from "../EvolutionApprovalParts";
 const EvolutionDetailModal = lazy(() =>
   import("../EvolutionDetailModal").then((m) => ({ default: m.EvolutionDetailModal })),
 );
-import { ImageLightbox } from "../markdown/FilePreviewModal";
+const ImageLightbox = lazy(() =>
+  import("../markdown/FilePreviewModal").then((m) => ({ default: m.ImageLightbox })),
+);
 import { MobileDevicesSheet } from "./MobileDevicesSheet";
 import { MobileFilePreviewSheet, type FilePreviewState } from "./MobileFilePreviewSheet";
 import { MobileNewTopicSheet, MobileTopicSettingsSheet, type MobileTopicSettingsSheetProps } from "./MobileTopicSettingsSheet";
@@ -325,15 +327,17 @@ export function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
         onChangeTheme={host.setThemeChoice} L={L} onClose={closeSheet} showToast={showToast}
       />
       {lightboxImg && resolvedLightbox && (
-        <ImageLightbox
-          src={lightboxImg.src} alt={lightboxImg.alt} fileRef={lightboxImg.fileRef}
-          items={resolvedLightbox.items} initialIndex={resolvedLightbox.initialIndex}
-          onOpenFile={(ref) => {
-            setLightboxImg(null);
-            handleOpenFilePreview(ref);
-          }}
-          onClose={() => setLightboxImg(null)}
-        />
+        <Suspense fallback={null}>
+          <ImageLightbox
+            src={lightboxImg.src} alt={lightboxImg.alt} fileRef={lightboxImg.fileRef}
+            items={resolvedLightbox.items} initialIndex={resolvedLightbox.initialIndex}
+            onOpenFile={(ref) => {
+              setLightboxImg(null);
+              handleOpenFilePreview(ref);
+            }}
+            onClose={() => setLightboxImg(null)}
+          />
+        </Suspense>
       )}
       <GlobalToast bridgeExternalLinks={false} />
     </>

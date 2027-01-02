@@ -9,13 +9,14 @@ import {
   PanelRightOpen,
   RotateCw,
 } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { topicFileRawUrl, topicVisualUrl } from "../../lib/api";
 import { getFonts, subscribeFonts } from "../../lib/fontPrefs";
 import { tr, useI18n } from "../../lib/i18n";
 import { openHtmlBlobInNewTab } from "../../lib/openRouter";
 import { relayClient } from "../../lib/relayClient";
 import type { PreviewTab } from "../../lib/workbenchTabs";
+import { observeHtmlThumbVisibility } from "../../lib/workThumbScale";
 import { SaveWorkButton } from "../../ui/SaveWork";
 import { parseVisualResourceNotice, type VisualResourceNotice } from "./htmlVisualFallback";
 import {
@@ -29,10 +30,9 @@ import {
 } from "./htmlVisualParts";
 import { rewriteLocalAssetUrls } from "./htmlVisualRewrite";
 import { LightboxShell } from "./MediaLightbox";
+import { OpenVisualContext } from "./openVisualContext";
 
-export const OpenVisualContext = createContext<
-  ((tab: Extract<PreviewTab, { kind: "visual" }>) => void) | null
->(null);
+export { OpenVisualContext };
 
 interface HtmlVisualFrameProps {
   embedded?: boolean;
@@ -460,6 +460,7 @@ function HtmlVisualStageContent({
   displayTitle,
   embedded,
   frameless,
+  inViewport,
   height,
   expanded,
   onToggleExpand,
@@ -476,6 +477,7 @@ function HtmlVisualStageContent({
   displayTitle: string;
   embedded?: boolean;
   frameless?: boolean;
+  inViewport: boolean;
   height: number;
   expanded: boolean;
   onToggleExpand?: () => void;
@@ -498,21 +500,24 @@ function HtmlVisualStageContent({
       </pre>
     );
   }
+  const stageHeight = embedded ? "100%" : Math.min(height, expanded ? 2400 : INLINE_HEIGHT_LIMIT);
   const canExpand = Boolean(frameless && !embedded && height > INLINE_HEIGHT_LIMIT && onToggleExpand);
   return (
     <div className={`md-visual-stage${canExpand && !expanded ? " is-clamped" : ""}`}>
-      <iframe
-        key={`${frameId}-${reloadTick}`}
-        ref={iframeRef}
-        className="md-visual-iframe"
-        sandbox="allow-scripts"
-        srcDoc={srcDoc}
-        title={displayTitle}
-        onLoad={(e) => postThemeCssToIframe(e.currentTarget)}
-        style={{
-          height: embedded ? "100%" : Math.min(height, expanded ? 2400 : INLINE_HEIGHT_LIMIT),
-        }}
-      />
+      {embedded || inViewport ? (
+        <iframe
+          key={`${frameId}-${reloadTick}`}
+          ref={iframeRef}
+          className="md-visual-iframe"
+          sandbox="allow-scripts"
+          srcDoc={srcDoc}
+          title={displayTitle}
+          onLoad={(e) => postThemeCssToIframe(e.currentTarget)}
+          style={{ height: stageHeight }}
+        />
+      ) : (
+        <div className="md-visual-offscreen" style={{ height: stageHeight }} aria-hidden="true" />
+      )}
       {canExpand && (
         <div className={`md-visual-expand-bar${expanded ? " is-expanded" : ""}`}>
           <button
@@ -613,14 +618,27 @@ export function HtmlVisualFrame({
   onToggleSource,
 }: HtmlVisualFrameProps) {
   const openVisual = useContext(OpenVisualContext);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [inViewport, setInViewport] = useState(Boolean(embedded));
   const c = useHtmlVisualController({
     html, file, topicId, title, streaming, onFillComposer, onSendPrompt, onToggleSource,
   });
+
+  useEffect(() => {
+    if (embedded) {
+      setInViewport(true);
+      return;
+    }
+    const el = wrapRef.current;
+    if (!el) return;
+    return observeHtmlThumbVisibility(el, setInViewport, "360px");
+  }, [embedded]);
 
   const isFrameless = !embedded && !c.showSource && !c.loading && !c.error;
 
   return (
     <div
+      ref={wrapRef}
       className={`md-visual-wrap${embedded ? " is-embedded" : ""}${isFrameless ? " is-frameless" : ""}`}
     >
       <HtmlVisualToolbar
@@ -653,7 +671,7 @@ export function HtmlVisualFrame({
         loading={c.loading} error={c.error} file={file} showSource={c.showSource}
         loadedHtml={c.loadedHtml} frameId={c.frameId} reloadTick={c.reloadTick}
         iframeRef={c.iframeRef} srcDoc={c.srcDoc} displayTitle={c.displayTitle}
-        embedded={embedded} frameless={isFrameless} height={c.bridge.height} expanded={c.expanded}
+        embedded={embedded} frameless={isFrameless} inViewport={inViewport} height={c.bridge.height} expanded={c.expanded}
         onToggleExpand={() => c.setExpanded((v) => !v)}
       />
 

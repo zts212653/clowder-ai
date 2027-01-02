@@ -178,7 +178,7 @@ func (s *Server) handleGetFriends(w http.ResponseWriter, r *http.Request) {
 	prof := s.resolveUserProfile(r.Context())
 	snap.Profile.DisplayName = prof.Name
 	snap.Profile.Avatar = prof.Avatar
-	writeJSON(w, http.StatusOK, snap)
+	writeJSON(w, http.StatusOK, maybeSlimFriendsSnapshot(r.URL.Query().Get("avatars"), snap))
 }
 
 func (s *Server) handlePatchFriendsProfile(w http.ResponseWriter, r *http.Request) {

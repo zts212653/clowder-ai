@@ -99,23 +99,24 @@ export interface ListTopicsResponse {
   archivedCount: number;
 }
 
-type SlimTopicWire = Topic & { projectIds?: string[] };
+type SlimTopicWire = Partial<Topic> & Pick<Topic, "id" | "title" | "status" | "createdAt" | "updatedAt"> & { projectIds?: string[] };
 
 const EMPTY_PROJECTS: Project[] = [];
+const EMPTY_STRINGS: string[] = [];
 
-function hydrateSlimTopicProjects(rawTopics: SlimTopicWire[], projects?: Project[]): Topic[] {
-  if (!projects || projects.length === 0) {
-    for (const t of rawTopics) {
-      if (!Array.isArray(t.projects)) t.projects = EMPTY_PROJECTS;
-    }
-    return rawTopics;
-  }
-  const byId = new Map<string, Project>();
-  for (const p of projects) byId.set(p.id, p);
+export function hydrateSlimTopics(rawTopics: SlimTopicWire[], projects?: Project[]): Topic[] {
+  const byId = projects && projects.length > 0 ? new Map<string, Project>(projects.map((p) => [p.id, p])) : null;
   for (const t of rawTopics) {
+    if (typeof t.statusNote !== "string") t.statusNote = "";
+    if (typeof t.lastReadSeq !== "number") t.lastReadSeq = 0;
+    if (typeof t.unreadCount !== "number") t.unreadCount = 0;
+    if (typeof t.leadAgentId !== "string") t.leadAgentId = "";
+    t.pinned = Boolean(t.pinned);
+    t.archived = Boolean(t.archived);
+    if (!Array.isArray(t.preferredAgentIds)) t.preferredAgentIds = EMPTY_STRINGS;
     if (Array.isArray(t.projects)) continue;
     const ids = t.projectIds;
-    if (!ids || ids.length === 0) {
+    if (!byId || !ids || ids.length === 0) {
       t.projects = EMPTY_PROJECTS;
       continue;
     }
@@ -126,7 +127,7 @@ function hydrateSlimTopicProjects(rawTopics: SlimTopicWire[], projects?: Project
     }
     t.projects = resolved.length > 0 ? resolved : EMPTY_PROJECTS;
   }
-  return rawTopics;
+  return rawTopics as Topic[];
 }
 
 function buildListTopicsQuery(opts?: ListTopicsOptions): string {
@@ -235,12 +236,12 @@ export const topicsApi = {
   listTopics: (opts?: ListTopicsOptions) =>
     req<{ topics: SlimTopicWire[]; projects?: Project[]; archivedCount?: number }>(
       `/api/v1/topics${buildListTopicsQuery(opts)}`,
-    ).then((r) => hydrateSlimTopicProjects(r.topics, r.projects)),
+    ).then((r) => hydrateSlimTopics(r.topics, r.projects)),
   listTopicsWithMeta: (opts?: ListTopicsOptions): Promise<ListTopicsResponse> =>
     req<{ topics: SlimTopicWire[]; projects?: Project[]; archivedCount?: number }>(
       `/api/v1/topics${buildListTopicsQuery(opts)}`,
     ).then((r) => ({
-      topics: hydrateSlimTopicProjects(r.topics, r.projects),
+      topics: hydrateSlimTopics(r.topics, r.projects),
       archivedCount: typeof r.archivedCount === "number" ? r.archivedCount : 0,
     })),
   getTopic: (id: string) =>

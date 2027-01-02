@@ -536,7 +536,7 @@ func (s *Server) handleGetGroups(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.remoteState.groups.Snapshot(r.Context()))
+	writeJSON(w, http.StatusOK, maybeSlimGroupsSnapshot(r.URL.Query().Get("slim"), r.URL.Query().Get("avatars"), s.remoteState.groups.Snapshot(r.Context())))
 }
 
 func writeGroupErr(w http.ResponseWriter, err error) {

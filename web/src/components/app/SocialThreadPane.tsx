@@ -45,7 +45,7 @@ import { TopicLinkProvider, useTopicLinkContext } from "../../ui/TopicLinkContex
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { ChatPane } from "../chat/ChatPane";
 import type { ApprovalResolver } from "../ChatTimelineContext";
-import { OpenVisualContext } from "../markdown/HtmlVisualFrame";
+import { OpenVisualContext } from "../markdown/openVisualContext";
 import "./SocialThreadPane.css";
 
 const NOOP = () => {};
