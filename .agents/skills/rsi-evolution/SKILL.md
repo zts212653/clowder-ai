@@ -25,4 +25,4 @@ YAML 键：`title/subtitle/status/status_tone/champion_ref/epoch/topic_id`，可
 - **可选节与 32 KiB 预警**：`## 历史突破`、`## 棘轮`、`## 谱系`、`## 复验`。热账本预警 **`32 KiB`**：先压 `note` 留证据路径与关联 ID（明细留报告）再归档至 `rsi/archive/`，禁截尾清零；每活跃 `scope` 留近 8 计窗轮次及其间晋级、取经与关联。
 
 ## 四、渲染与发布
-`node "<技能目录>/scripts/render_report.mjs" rsi/evolution.md -o rsi/index.html` → `clowder work publish rsi/index.html --slug "rsi-radar-<topic-short-id>" --title "RSI 演化看板" --silent --note "..."`。**首次建账即渲染并发布 v1**；此后仅在**终验晋级、升代、触发 `[元级停机复盘]`/`[修尺校准]` 或人类要求**时重绘，常规收口不重发；伞形目录在子仓分支/worktree 回退，总账与看板统筹单写。
+默认用 `node "<技能目录>/scripts/render_report.mjs" rsi/evolution.md -o rsi/index.html` → `clowder work publish rsi/index.html --slug "rsi-radar-<topic-short-id>" --title "RSI 演化看板" --silent --note "..."`；**若话题已维护定制 HTML 看板（或人类指定特定看板），直接将其发布到同一 `rsi-radar-<topic-short-id>` 槽位（自定义 `--title` 叠版），不必再跑默认模板双发**（`--review` 账本自检照常）。**首次建账即发布 v1**；此后仅在**终验晋级、升代、触发 `[元级停机复盘]`/`[修尺校准]` 或人类要求**时重绘，常规收口不重发；伞形目录在子仓分支/worktree 回退，总账与看板统筹单写。
