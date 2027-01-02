@@ -61,6 +61,7 @@ function useCompanionFocusEffects({
   onFocusLoopHandled,
   focusRhythm,
   onFocusRhythmHandled,
+  held,
   rhythmOpen,
   visPopMemId,
   setTab,
@@ -76,6 +77,8 @@ function useCompanionFocusEffects({
   onFocusLoopHandled?: () => void;
   focusRhythm?: boolean;
   onFocusRhythmHandled?: () => void;
+  /** An unsaved draft is in the way; the jump waits until the editor lets go of it. */
+  held: boolean;
   rhythmOpen: boolean;
   visPopMemId: string | null;
   setTab: Dispatch<SetStateAction<"memories" | "loops" | "reads">>;
@@ -87,15 +90,14 @@ function useCompanionFocusEffects({
   const highlightTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (focusMemoryId) {
-      setTab("memories");
-      setEditingId(focusMemoryId);
-      onFocusMemoryHandled?.();
-    }
-  }, [focusMemoryId, onFocusMemoryHandled, setTab, setEditingId]);
+    if (!focusMemoryId || held) return;
+    setTab("memories");
+    setEditingId(focusMemoryId);
+    onFocusMemoryHandled?.();
+  }, [focusMemoryId, held, onFocusMemoryHandled, setTab, setEditingId]);
 
   useEffect(() => {
-    if (!focusLoopId) return;
+    if (!focusLoopId || held) return;
     setTab("loops");
     setEditingId(null);
     setHighlightedLoopId(focusLoopId);
@@ -116,15 +118,15 @@ function useCompanionFocusEffects({
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [focusLoopId, onFocusLoopHandled, panelRef, setTab, setEditingId, setHighlightedLoopId]);
+  }, [focusLoopId, held, onFocusLoopHandled, panelRef, setTab, setEditingId, setHighlightedLoopId]);
 
   useEffect(() => {
-    if (!focusRhythm) return;
+    if (!focusRhythm || held) return;
     setEditingId(null);
     setVisPopMemId(null);
     setRhythmOpen(true);
     onFocusRhythmHandled?.();
-  }, [focusRhythm, onFocusRhythmHandled, setEditingId, setVisPopMemId, setRhythmOpen]);
+  }, [focusRhythm, held, onFocusRhythmHandled, setEditingId, setVisPopMemId, setRhythmOpen]);
 
   useEffect(() => {
     return () => {
@@ -585,6 +587,7 @@ function useCompanionPanelState(props: CompanionPanelProps) {
   const [showReason, setShowReason] = useState(false);
   const [catFilter, setCatFilter] = useState<string>("all");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftBlocked, setDraftBlocked] = useState(false);
   const [rhythmOpen, setRhythmOpen] = useState(false);
   const [visPopMemId, setVisPopMemId] = useState<string | null>(null);
   const [newMemOpen, setNewMemOpen] = useState(false);
@@ -608,8 +611,19 @@ function useCompanionPanelState(props: CompanionPanelProps) {
   const derived = useCompanionDerived(props.snapshot, props.agents, catFilter, editingId, visPopMemId);
   const mainAgentUnavailable = Boolean(!missingMembers && derived.mainAgent && !isAgentReady(derived.mainAgent));
 
+  const jumpsAway =
+    Boolean(props.focusLoopId || props.focusRhythm) ||
+    Boolean(props.focusMemoryId && props.focusMemoryId !== editingId);
+  const jumpHeld = draftBlocked && jumpsAway;
+  const cancelJump = () => {
+    props.onFocusMemoryHandled?.();
+    props.onFocusLoopHandled?.();
+    props.onFocusRhythmHandled?.();
+  };
+
   useCompanionFocusEffects({
     panelRef,
+    held: jumpHeld,
     focusMemoryId: props.focusMemoryId,
     onFocusMemoryHandled: props.onFocusMemoryHandled,
     focusLoopId: props.focusLoopId,
@@ -643,7 +657,7 @@ function useCompanionPanelState(props: CompanionPanelProps) {
 
   return {
     tab, setTab, showReason, setShowReason, catFilter, setCatFilter,
-    setEditingId, rhythmOpen, setRhythmOpen, setVisPopMemId,
+    setEditingId, setDraftBlocked, jumpHeld, cancelJump, rhythmOpen, setRhythmOpen, setVisPopMemId,
     newMemOpen, setNewMemOpen, addingLoop, setAddingLoop, highlightedLoopId,
     panelRef, organizeError, organizeErrorDetail, missingMembers, mainAgentUnavailable, derived, mutations, reads,
   };
@@ -670,6 +684,9 @@ export function CompanionPanel(props: CompanionPanelProps) {
           agents={agents}
           mainAgent={d.mainAgent}
           onBack={() => st.setEditingId(null)}
+          onBlockedChange={st.setDraftBlocked}
+          jumpHeld={st.jumpHeld}
+          onCancelJump={st.cancelJump}
           onMemoryUpdated={st.mutations.handleMemoryUpdated}
           onPatchMemory={st.mutations.handlePatchMemory}
           onDeleteMemory={st.mutations.handleDeleteMemory}

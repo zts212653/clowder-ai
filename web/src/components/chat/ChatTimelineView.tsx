@@ -1,5 +1,5 @@
 import { ArrowDown } from "lucide-react";
-import { useCallback, useMemo, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
+import { Fragment, useCallback, useMemo, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import {
   isAgentReady,
   type ActiveAgentState,
@@ -43,6 +43,8 @@ import {
   type TimelineEnv,
 } from "../ChatTimelineContext";
 import { ProfileApprovalGroup } from "../InlineApprovalCard";
+import { CompanionOrganizeRow, type CompanionOrganizeView } from "./CompanionOrganizeRow";
+import { placeOrganizeRuns } from "../../lib/companionOrganize";
 import { profileRounds } from "../../lib/approvalCard";
 import { ChatTurnRail } from "./ChatTurnRail";
 import "./ChatTimelineTransition.css";
@@ -101,6 +103,8 @@ interface ChatTimelineViewProps {
   onQuoteSelection?: (quoteBlock: string) => void;
   disableTurnHotkeys?: boolean;
   timelineActions: TimelineActionsInput;
+  /** Organize records to interleave; only the companion chat has them. */
+  companionOrganize?: CompanionOrganizeView | null;
 }
 
 function TimelineEmptyState({
@@ -156,7 +160,7 @@ function TimelineEmptyState({
 function VisibleTimelineEntries({ viewProps }: { viewProps: ChatTimelineViewProps }) {
   const { visibleItems, approvalsById, timelineActions, visibleRange } = viewProps;
   const rounds = useMemo(() => profileRounds(visibleItems, id => approvalsById?.get(id)), [visibleItems, approvalsById]);
-  return visibleItems.map((item, index) => {
+  const entries = visibleItems.map((item, index) => {
     const key = item.kind === "dm_group" ? item.id : item.message.id;
     const rows = rounds.get(key);
     if (rows && timelineActions.onResolveApproval) return rows.length ? (
@@ -165,6 +169,39 @@ function VisibleTimelineEntries({ viewProps }: { viewProps: ChatTimelineViewProp
     ) : null;
     return <TimelineItemEntry key={key} item={item} absIdx={visibleRange.startIndex + index} viewProps={viewProps} />;
   });
+  const { companionOrganize } = viewProps;
+  return companionOrganize && viewProps.messagesLoaded ? (
+    <EntriesWithOrganizeRuns entries={entries} organize={companionOrganize} viewProps={viewProps} />
+  ) : (
+    entries
+  );
+}
+
+function EntriesWithOrganizeRuns({ entries, organize, viewProps }: {
+  entries: readonly ReactNode[];
+  organize: CompanionOrganizeView;
+  viewProps: ChatTimelineViewProps;
+}) {
+  const { timelineItems, visibleItems, visibleRange } = viewProps;
+  const { runs, ...rowProps } = organize;
+  const hasOlder = Boolean(viewProps.hasMoreOnServer);
+  const slots = useMemo(() => placeOrganizeRuns(timelineItems, runs, hasOlder), [timelineItems, runs, hasOlder]);
+  const rowAfter = (absIdx: number) => {
+    const batch = slots.get(absIdx);
+    const live = organize.live && absIdx === timelineItems.length - 1;
+    return batch || live ? <CompanionOrganizeRow {...rowProps} runs={batch ?? []} live={live} /> : null;
+  };
+  return (
+    <>
+      {visibleRange.startIndex === 0 && rowAfter(-1)}
+      {visibleItems.map((item, index) => (
+        <Fragment key={item.kind === "dm_group" ? item.id : item.message.id}>
+          {entries[index]}
+          {rowAfter(visibleRange.startIndex + index)}
+        </Fragment>
+      ))}
+    </>
+  );
 }
 
 function TimelineItemEntry({

@@ -10,7 +10,6 @@ import {
   isAgentReady,
   type Agent,
   type CatGroupView,
-  type CompanionSnapshot,
   type FriendView,
   type Project,
   type ProjectWorktrees,
@@ -26,7 +25,6 @@ import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { LeadRoster, type RsiBoardShortcut } from "../../ui/LeadRoster";
 import { TopicLineagePopover } from "../../ui/TopicLineagePopover";
-import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees, type SyncWorktrees } from "../../ui/WorktreePopover";
 import { ChatTopbarRepoMenu, FriendThreadBreadcrumb } from "./ChatTopbarRepoMenu";
 import { GroupTopbarLeft, GroupTopbarRight } from "./ChatTopbarGroupHeader";
@@ -73,7 +71,6 @@ interface ChatTopbarProps extends ChatTopbarTopicActions {
   workingAgents: Agent[];
   endlessRetrying: boolean;
   isCompanionTopic: boolean;
-  companionSnapshot: CompanionSnapshot | null;
   companionMainAgent: Agent | null;
   onSwitchCompanionMainCat?: (agentId: string) => Promise<void>;
   onOpenMemberSettings?: (tab?: "members" | "cli") => void;
@@ -109,7 +106,6 @@ type LocalizeFn = (zh: string, en: string) => string;
 function CompanionTopbarLeft({
   topicId,
   companionMainAgent,
-  companionSnapshot,
   agents,
   onSwitchCompanionMainCat,
   onOpenMemberSettings,
@@ -118,7 +114,6 @@ function CompanionTopbarLeft({
 }: {
   topicId: string;
   companionMainAgent: Agent | null;
-  companionSnapshot: CompanionSnapshot | null;
   agents: Agent[];
   onSwitchCompanionMainCat?: (agentId: string) => Promise<void>;
   onOpenMemberSettings?: (tab?: "members" | "cli") => void;
@@ -227,33 +222,17 @@ function CompanionTopbarLeft({
           )}
         </>
       )}
-      <span className="comp-topbar-status">
-        {!companionMainAgent ? (
-          <>
-            <span className="comp-topbar-dot is-muted" aria-hidden="true" />
-            <span>{L("尚未配置成员", "No members yet")}</span>
-          </>
-        ) : !isAgentReady(companionMainAgent) ? (
-          <>
-            <span className="comp-topbar-dot is-warn" aria-hidden="true" />
-            <span>{L("主猫未就绪 · 自动整理已暂停", "Not ready · auto-organize paused")}</span>
-          </>
-        ) : companionSnapshot?.organizing ? (
-          <>
-            <WorkingIndicator size={11} />
-            <span>{L("正在整理…", "Organizing…")}</span>
-          </>
-        ) : (
-          <>
-            <span className="comp-topbar-dot" aria-hidden="true" />
-            <span>
-              {companionSnapshot?.config.lastOrganizedAt
-                ? L("已整理", "Organized")
-                : L("自动整理已开启", "Auto-organize on")}
-            </span>
-          </>
-        )}
-      </span>
+      {!companionMainAgent ? (
+        <span className="comp-topbar-status">
+          <span className="comp-topbar-dot is-muted" aria-hidden="true" />
+          <span>{L("尚未配置成员", "No members yet")}</span>
+        </span>
+      ) : !isAgentReady(companionMainAgent) ? (
+        <span className="comp-topbar-status">
+          <span className="comp-topbar-dot is-warn" aria-hidden="true" />
+          <span>{L("主猫未就绪 · 自动整理已暂停", "Not ready · auto-organize paused")}</span>
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -555,7 +534,6 @@ export function ChatTopbar({
   workingAgents,
   endlessRetrying,
   isCompanionTopic,
-  companionSnapshot,
   companionMainAgent,
   onSwitchCompanionMainCat,
   onOpenMemberSettings,
@@ -626,7 +604,6 @@ export function ChatTopbar({
           <CompanionTopbarLeft
             topicId={topic.id}
             companionMainAgent={companionMainAgent}
-            companionSnapshot={companionSnapshot}
             agents={agents}
             onSwitchCompanionMainCat={onSwitchCompanionMainCat}
             onOpenMemberSettings={onOpenMemberSettings}

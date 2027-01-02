@@ -159,6 +159,8 @@ func matchRemoteCompanionRoute(method string, rest []string) bool {
 			return method == http.MethodPatch
 		case "organize", "memories", "loops":
 			return method == http.MethodPost
+		case "organize-runs":
+			return method == http.MethodGet
 		case "greeting":
 			return method == http.MethodDelete
 		default:

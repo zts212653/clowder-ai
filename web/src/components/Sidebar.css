@@ -168,14 +168,6 @@
   box-shadow: 0 0 0 1.8px var(--sb-partner-bg, var(--card));
 }
 
-.sb-companion-dot.is-organizing {
-  background: var(--blue);
-}
-
-.sb-companion-dot.is-breathing {
-  animation: clowderDotBreath 1.6s ease-in-out infinite;
-}
-
 .sb-partner-body {
   flex: 1;
   min-width: 0;
@@ -219,12 +211,42 @@
 }
 
 .sb-partner-sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 1.25em;
   font-size: var(--text-sm);
   color: var(--ink-2);
+  line-height: 1.25;
+  transition: opacity 200ms ease;
+}
+
+.sb-partner-sub-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1.25;
+}
+
+/* Nothing to report: the status line keeps its room, so the card never changes height, and
+   the name slides down to the middle. */
+.sb-partner-top {
+  transition: transform 200ms ease;
+}
+
+.sb-partner-body.is-quiet > .sb-partner-top {
+  transform: translateY(calc((var(--text-sm) * 1.25 + 2px) / 2));
+}
+
+.sb-partner-body.is-quiet > .sb-partner-sub {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sb-partner-top,
+  .sb-partner-sub {
+    transition: none;
+  }
 }
 
 .sb-partner-sub.is-organizing,

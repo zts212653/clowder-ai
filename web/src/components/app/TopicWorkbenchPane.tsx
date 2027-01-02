@@ -53,7 +53,7 @@ import {
   selectTab,
   setSceneOpen as setWorkbenchSceneOpen,
 } from "../../lib/workbenchTabs";
-import { getScenePane } from "./scenePane";
+import { getScenePane, useUncoverCompanionJump } from "./scenePane";
 import { TopicRightPaneSlot } from "./TopicRightPaneSlot";
 
 const GroupCreateModal = lazy(() =>
@@ -339,6 +339,10 @@ function TopicChatSlot(
       }
       onDetachTopic={async () => actions.handleDetachTopic(activeTopic)}
       companionSnapshot={isCompanionActiveTopic ? extras.companion : null}
+      onOpenCompanionMemory={(id) => {
+        extras.setCompanionPanelOpen(true);
+        extras.setFocusCompanionMemoryId(id);
+      }}
       friendsSnapshot={extras.friendsSnapshot}
       openingFriendDeviceId={props.openingFriendDeviceId}
       onOpenFriendChat={props.onOpenFriendChat}
@@ -391,6 +395,8 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
     onChatCanvasMounted?.(activeTopic.id);
     return () => onChatCanvasMounted?.(null, activeTopic.id);
   }, [activeTopic.id, onChatCanvasMounted]);
+
+  useUncoverCompanionJump(activeTopic.id, workbench, extras);
 
   const activeGroupId = isGroupTopic(activeTopic) ? groupIdFromTopic(activeTopic) : "";
   const activeGroup = activeGroupId

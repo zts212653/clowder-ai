@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
 import { setSceneOpen } from "../../lib/workbenchTabs";
@@ -33,4 +34,20 @@ export function getScenePane(
       else setOpen(true);
     },
   };
+}
+
+/** Files and works cover companion memory; a jump to a memory, follow-up or settings closes them, tabs kept. */
+export function useUncoverCompanionJump(
+  topicId: string | null,
+  workbench: ReturnType<typeof useTopicWorkbench>,
+  extras: ReturnType<typeof useCompanionAndExtras>,
+) {
+  const { sceneOpen, applyTopicWorkbench, setSceneExpanded } = workbench;
+  const jumping = Boolean(extras.focusCompanionMemoryId || extras.focusCompanionLoopId || extras.focusCompanionRhythm);
+  const covered = jumping && sceneOpen && topicId !== null && topicId === extras.companion?.config.topicId;
+  useEffect(() => {
+    if (!covered || !topicId) return;
+    setSceneExpanded(false);
+    applyTopicWorkbench(topicId, (curr) => setSceneOpen(curr, false));
+  }, [covered, topicId, applyTopicWorkbench, setSceneExpanded]);
 }

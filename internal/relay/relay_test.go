@@ -925,6 +925,7 @@ func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
 		{http.MethodGet, "/api/v1/companion"},
 		{http.MethodPatch, "/api/v1/companion/config"},
 		{http.MethodPost, "/api/v1/companion/organize"},
+		{http.MethodGet, "/api/v1/companion/organize-runs"},
 		{http.MethodPost, "/api/v1/companion/memories"},
 		{http.MethodPatch, "/api/v1/companion/memories/m1"},
 		{http.MethodGet, "/api/v1/companion/memories/m1/history"},

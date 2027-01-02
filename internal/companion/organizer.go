@@ -475,6 +475,9 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 		res.LoopsClosed = loopsClosed
 		res.ProactiveSent = sentSay
 		res.Summary = summary
+		m.recordOrganizeRunLocked(newOrganizeRun(now, *res), manual)
+	case manual: // nothing to go through, but the user asked for it
+		m.recordOrganizeRunLocked(newOrganizeRun(now, *res), true)
 	}
 	if interrupted == nil && (*runErr != nil || (res.Skipped && turnStats.SessionID != "")) {
 		_ = m.saveConfigLocked()
