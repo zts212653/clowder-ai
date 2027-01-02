@@ -264,15 +264,16 @@ export function TopicEffortPicker({
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.stopPropagation(); // the composer also uses Escape, to drop its quote
         setOpen(false);
         onFocusInput?.();
       }
     };
     document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKeyDown, true);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [open, onFocusInput]);
 
@@ -306,7 +307,8 @@ export function TopicEffortPicker({
         aria-haspopup="dialog"
         title={L("思考强度", "Reasoning effort")}
         onClick={() => {
-          if (!open) setActiveTabId(primary.id);
+          if (open) onFocusInput?.();
+          else setActiveTabId(primary.id);
           setOpen((v) => !v);
         }}
       >
@@ -337,6 +339,8 @@ export function TopicEffortPicker({
                 metaById.get(agent.id)?.defaultEffort,
               ),
             );
+            // The desktop webview keeps the composer caret blinking after a click took its focus.
+            onFocusInput?.();
           }}
         />
       )}
